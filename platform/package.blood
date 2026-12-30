@@ -1,0 +1,8 @@
+Package {
+    name: "platform"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "core" }
+    ]
+}

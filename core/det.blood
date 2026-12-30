@@ -1,0 +1,107 @@
+namespace core.det
+
+/// Deterministic SplitMix64 PRNG for pure simulation and procedural tests.
+@derive(Copy, Eq)
+pub struct Rng {
+    pub state: u64
+}
+
+/// Creates a seeded PRNG.
+pub fn Rng.new(seed: u64) -> Rng {
+    Rng { state: seed }
+}
+
+/// Generates the next pseudo-random `u64`.
+@overflow(wrap)
+pub fn Rng.next_u64(mut r: Rng) -> u64 {
+    r.state = r.state + 0x9e3779b97f4a7c15u64
+    let z = r.state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u64
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu64
+    z ^ (z >> 31)
+}
+
+/// Generates a pseudo-random `f32` in `[0.0, 1.0)`.
+pub fn Rng.next_f32(mut r: Rng) -> f32 {
+    let bits = (r.next_u64() >> 40).to_u32()
+    bits.to_f32() / 16777216.0
+}
+
+/// Generates a pseudo-random `u64` in `[0, upper)` (returns `0` when `upper == 0`).
+pub fn Rng.next_range(mut r: Rng, upper: u64) -> u64 {
+    if upper == 0 { return 0 }
+    r.next_u64() % upper
+}
+
+/// Deterministic 64-bit FNV-1a checksum builder for replay verification.
+@derive(Copy, Eq, Show)
+pub struct StateHash {
+    pub value: u64
+}
+
+const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+const FNV_PRIME: u64 = 0x100000001b3u64
+
+/// Creates a fresh `StateHash` accumulator.
+pub fn StateHash.new() -> StateHash {
+    StateHash { value: FNV_OFFSET }
+}
+
+@overflow(wrap)
+priv fn mix_byte(mut h: StateHash, b: u8) {
+    h.value = (h.value ^ b.to_u64()) * FNV_PRIME
+}
+
+/// Mixes a `u64` in little-endian byte order.
+pub fn StateHash.push_u64(mut h: StateHash, x: u64) {
+    let v = x
+    for _ in 0..8 {
+        mix_byte(mut h, (v & 0xffu64).to_u8())
+        v >>= 8
+    }
+}
+
+/// Mixes a `u32` in little-endian byte order.
+pub fn StateHash.push_u32(mut h: StateHash, x: u32) {
+    let v = x
+    for _ in 0..4 {
+        mix_byte(mut h, (v & 0xffu32).to_u8())
+        v >>= 8
+    }
+}
+
+/// Mixes an `i32` in two's-complement bit order.
+pub fn StateHash.push_i32(mut h: StateHash, x: i32) {
+    h.push_u32(x.to_u32())
+}
+
+/// Mixes a boolean flag.
+pub fn StateHash.push_bool(mut h: StateHash, b: bool) {
+    mix_byte(mut h, if b { 1u8 } else { 0u8 })
+}
+
+/// Mixes an `f32` canonically (folds `-0.0` to `+0.0` and all NaNs to one canonical quiet NaN).
+pub fn StateHash.push_f32(mut h: StateHash, x: f32) {
+    let bits = if std.f32.is_nan(x) {
+        0x7fc00000u32
+    } else if x == 0.0 {
+        0u32
+    } else {
+        std.f32.to_bits(x)
+    }
+    h.push_u32(bits)
+}
+
+/// Mixes a UTF-8 string with its byte length prefix.
+pub fn StateHash.push_str(mut h: StateHash, s: str) {
+    let len = s.len()
+    h.push_u64(len)
+    for i in 0..len {
+        mix_byte(mut h, s.byte(i))
+    }
+}
+
+/// Returns the finalized 64-bit checksum.
+pub fn StateHash.finish(h: StateHash) -> u64 {
+    h.value
+}

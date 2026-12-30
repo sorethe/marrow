@@ -1,0 +1,173 @@
+namespace math
+
+/// 2D single-precision vector (`+X` right, `+Y` up).
+@derive(Copy, Eq)
+@repr(C)
+pub struct Vec2 {
+    pub x: f32
+    pub y: f32
+}
+
+pub const VEC2_ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+pub const VEC2_ONE: Vec2 = Vec2 { x: 1.0, y: 1.0 }
+
+pub fn Vec2.new(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+pub fn Vec2.splat(v: f32) -> Vec2 { Vec2 { x: v, y: v } }
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+pub fn Vec2.mul(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x * b.x, y: a.y * b.y } }
+pub fn Vec2.scale(a: Vec2, s: f32) -> Vec2 { Vec2 { x: a.x * s, y: a.y * s } }
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f32 { a.x * b.x + a.y * b.y }
+pub fn Vec2.length_sq(a: Vec2) -> f32 { a.dot(a) }
+pub fn Vec2.length(a: Vec2) -> f32 { std.f32.sqrt(a.length_sq()) }
+pub fn Vec2.is_finite(a: Vec2) -> bool { std.f32.is_finite(a.x) && std.f32.is_finite(a.y) }
+
+pub fn Vec2.try_normalize(a: Vec2) -> Option<Vec2> {
+    if !a.is_finite() { return .None }
+    let len = a.length()
+    if !std.f32.is_finite(len) || len <= 1e-6 { return .None }
+    .Some(a.scale(1.0 / len))
+}
+
+pub fn Vec2.normalize_or_zero(a: Vec2) -> Vec2 {
+    a.try_normalize() ?? VEC2_ZERO
+}
+
+pub fn Vec2.lerp(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    Vec2 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
+pub fn Vec2.min(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: std.f32.min(a.x, b.x), y: std.f32.min(a.y, b.y) }
+}
+
+pub fn Vec2.max(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: std.f32.max(a.x, b.x), y: std.f32.max(a.y, b.y) }
+}
+
+pub fn Vec2.extend(a: Vec2, z: f32) -> Vec3 {
+    Vec3 { x: a.x, y: a.y, z }
+}
+
+/// 3D single-precision vector (right-handed: `+X` right, `+Y` up, `-Z` forward).
+@derive(Copy, Eq)
+@repr(C)
+pub struct Vec3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub const VEC3_ZERO: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const VEC3_ONE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+pub const VEC3_X: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const VEC3_Y: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const VEC3_Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+pub const VEC3_NEG_Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+
+pub fn Vec3.new(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+pub fn Vec3.splat(v: f32) -> Vec3 { Vec3 { x: v, y: v, z: v } }
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn Vec3.mul(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+pub fn Vec3.scale(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+pub fn Vec3.neg(a: Vec3) -> Vec3 { Vec3 { x: -a.x, y: -a.y, z: -a.z } }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+pub fn Vec3.length_sq(a: Vec3) -> f32 { a.dot(a) }
+pub fn Vec3.length(a: Vec3) -> f32 { std.f32.sqrt(a.length_sq()) }
+
+pub fn Vec3.is_finite(a: Vec3) -> bool {
+    std.f32.is_finite(a.x) && std.f32.is_finite(a.y) && std.f32.is_finite(a.z)
+}
+
+pub fn Vec3.try_normalize(a: Vec3) -> Option<Vec3> {
+    if !a.is_finite() { return .None }
+    let len = a.length()
+    if !std.f32.is_finite(len) || len <= 1e-6 { return .None }
+    .Some(a.scale(1.0 / len))
+}
+
+pub fn Vec3.normalize_or_zero(a: Vec3) -> Vec3 {
+    a.try_normalize() ?? VEC3_ZERO
+}
+
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    Vec3 {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t,
+    }
+}
+
+pub fn Vec3.min(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: std.f32.min(a.x, b.x),
+        y: std.f32.min(a.y, b.y),
+        z: std.f32.min(a.z, b.z),
+    }
+}
+
+pub fn Vec3.max(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: std.f32.max(a.x, b.x),
+        y: std.f32.max(a.y, b.y),
+        z: std.f32.max(a.z, b.z),
+    }
+}
+
+pub fn Vec3.abs(a: Vec3) -> Vec3 {
+    Vec3 { x: std.f32.abs(a.x), y: std.f32.abs(a.y), z: std.f32.abs(a.z) }
+}
+
+pub fn Vec3.extend(a: Vec3, w: f32) -> Vec4 {
+    Vec4 { x: a.x, y: a.y, z: a.z, w }
+}
+
+pub fn Vec3.approx_eq(a: Vec3, b: Vec3, eps: f32) -> bool {
+    std.f32.abs(a.x - b.x) <= eps && std.f32.abs(a.y - b.y) <= eps && std.f32.abs(a.z - b.z) <= eps
+}
+
+/// 4D single-precision vector (colors, homogeneous coordinates, matrix columns).
+@derive(Copy, Eq)
+@repr(C)
+pub struct Vec4 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+}
+
+pub const VEC4_ZERO: Vec4 = Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+pub const VEC4_ONE: Vec4 = Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+
+pub fn Vec4.new(x: f32, y: f32, z: f32, w: f32) -> Vec4 { Vec4 { x, y, z, w } }
+pub fn Vec4.splat(v: f32) -> Vec4 { Vec4 { x: v, y: v, z: v, w: v } }
+pub fn Vec4.add(a: Vec4, b: Vec4) -> Vec4 { Vec4 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z, w: a.w + b.w } }
+pub fn Vec4.sub(a: Vec4, b: Vec4) -> Vec4 { Vec4 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z, w: a.w - b.w } }
+pub fn Vec4.scale(a: Vec4, s: f32) -> Vec4 { Vec4 { x: a.x * s, y: a.y * s, z: a.z * s, w: a.w * s } }
+pub fn Vec4.dot(a: Vec4, b: Vec4) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
+pub fn Vec4.length_sq(a: Vec4) -> f32 { a.dot(a) }
+pub fn Vec4.length(a: Vec4) -> f32 { std.f32.sqrt(a.length_sq()) }
+pub fn Vec4.truncate(a: Vec4) -> Vec3 { Vec3 { x: a.x, y: a.y, z: a.z } }
+
+pub fn Vec4.is_finite(a: Vec4) -> bool {
+    std.f32.is_finite(a.x) && std.f32.is_finite(a.y) && std.f32.is_finite(a.z) && std.f32.is_finite(a.w)
+}
+
+pub fn Vec4.lerp(a: Vec4, b: Vec4, t: f32) -> Vec4 {
+    Vec4 {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t,
+        w: a.w + (b.w - a.w) * t,
+    }
+}

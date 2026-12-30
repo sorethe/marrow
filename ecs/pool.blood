@@ -1,0 +1,111 @@
+namespace ecs
+
+pub const SPARSE_EMPTY: u32 = std.u32.MAX
+
+/// Contiguous dense component storage indexed by sparse entity slot table.
+/// Uses generational `EntityId` checks so stale handles always return `.None`.
+pub struct Pool<T> {
+    pub entities: Vec<EntityId>
+    pub data: Vec<T>
+    priv sparse: Vec<u32>
+}
+
+pub fn Pool.new<T>() -> Pool<T> {
+    Pool { entities: [], data: [], sparse: [] }
+}
+
+priv fn ensure_sparse<T>(mut p: Pool<T>, idx: u64) {
+    let need = idx + 1
+    if p.sparse.len() < need {
+        p.sparse.reserve(need - p.sparse.len())
+        while p.sparse.len() < need {
+            p.sparse.push(SPARSE_EMPTY)
+        }
+    }
+}
+
+pub fn Pool.len<T>(p: Pool<T>) -> u64 {
+    p.data.len()
+}
+
+pub fn Pool.contains<T>(p: Pool<T>, id: EntityId) -> bool {
+    let idx = id.index.to_u64()
+    if idx >= p.sparse.len() { return false }
+    let dense = p.sparse[idx]
+    if dense == SPARSE_EMPTY { return false }
+    p.entities[dense.to_u64()] == id
+}
+
+/// Inserts or replaces the component for `id`.
+pub fn Pool.set<T: std.Storable>(mut p: Pool<T>, id: EntityId, move value: T) {
+    let idx = id.index.to_u64()
+    ensure_sparse(mut p, idx)
+    let dense = p.sparse[idx]
+    if dense != SPARSE_EMPTY {
+        let di = dense.to_u64()
+        let prev_id = p.entities[di]
+        if prev_id.index == id.index {
+            p.entities[di] = id
+            let _ = std.mem.replace(mut p.data[di], move value)
+            return
+        }
+    }
+    let new_dense = p.data.len().to_u32()
+    p.entities.push(id)
+    p.data.push(move value)
+    p.sparse[idx] = new_dense
+}
+
+/// Borrows the component for `id`, returning `.None` if absent or stale.
+pub fn Pool.get_view<T>(p: Pool<T>, id: EntityId) -> Option<view T> {
+    let idx = id.index.to_u64()
+    if idx >= p.sparse.len() { return .None }
+    let dense = p.sparse[idx]
+    if dense == SPARSE_EMPTY { return .None }
+    let di = dense.to_u64()
+    if p.entities[di] != id { return .None }
+    p.data.get_view(di)
+}
+
+/// Mutably updates the component at `id` via a closure if present and matching generation.
+pub fn Pool.with_mut<T>(mut p: Pool<T>, id: EntityId, f: (mut T) -> ()) -> bool {
+    let idx = id.index.to_u64()
+    if idx >= p.sparse.len() { return false }
+    let dense = p.sparse[idx]
+    if dense == SPARSE_EMPTY { return false }
+    let di = dense.to_u64()
+    if p.entities[di] != id { return false }
+    f(mut p.data[di])
+    true
+}
+
+/// Swap-removes the component for `id` if live and matching generation.
+pub fn Pool.remove<T>(mut p: Pool<T>, id: EntityId) -> bool {
+    let idx = id.index.to_u64()
+    if idx >= p.sparse.len() { return false }
+    let dense = p.sparse[idx]
+    if dense == SPARSE_EMPTY { return false }
+    let di = dense.to_u64()
+    if p.entities[di] != id { return false }
+
+    let last = p.data.len() - 1
+    p.sparse[idx] = SPARSE_EMPTY
+    if di != last {
+        let moved_id = p.entities[last]
+        p.sparse[moved_id.index.to_u64()] = dense
+    }
+    let _ = p.entities.swap_remove(di) catch { std.NotFound => ENTITY_NULL }
+    let _ = p.data.swap_remove(di) catch { std.NotFound => return false }
+    true
+}
+
+/// Returns the dense slot index for `id`, or `.None` if absent or stale.
+pub fn Pool.dense_index<T>(p: Pool<T>, id: EntityId) -> Option<u64> {
+    let idx = id.index.to_u64()
+    if idx >= p.sparse.len() { return .None }
+    let dense = p.sparse[idx]
+    if dense == SPARSE_EMPTY { return .None }
+    let di = dense.to_u64()
+    if p.entities[di] != id { return .None }
+    .Some(di)
+}

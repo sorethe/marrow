@@ -1,0 +1,123 @@
+namespace math
+
+/// Hamilton unit quaternion `(x, y, z, w)` with identity `(0, 0, 0, 1)`.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Quat {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+}
+
+pub const QUAT_IDENTITY: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+pub fn Quat.new(x: f32, y: f32, z: f32, w: f32) -> Quat { Quat { x, y, z, w } }
+
+pub fn Quat.dot(a: Quat, b: Quat) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+}
+
+pub fn Quat.length_sq(q: Quat) -> f32 { q.dot(q) }
+pub fn Quat.length(q: Quat) -> f32 { std.f32.sqrt(q.length_sq()) }
+
+pub fn Quat.is_finite(q: Quat) -> bool {
+    std.f32.is_finite(q.x) && std.f32.is_finite(q.y) && std.f32.is_finite(q.z) && std.f32.is_finite(q.w)
+}
+
+pub fn Quat.conjugate(q: Quat) -> Quat {
+    Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w }
+}
+
+pub fn Quat.normalize_or_identity(q: Quat) -> Quat {
+    if !q.is_finite() { return QUAT_IDENTITY }
+    let len = q.length()
+    if !std.f32.is_finite(len) || len <= 1e-6 { return QUAT_IDENTITY }
+    let inv = 1.0 / len
+    Quat { x: q.x * inv, y: q.y * inv, z: q.z * inv, w: q.w * inv }
+}
+
+pub fn Quat.from_axis_angle(axis: Vec3, angle_rad: f32) -> Quat {
+    let .Some(unit) = axis.try_normalize() else { return QUAT_IDENTITY }
+    if !std.f32.is_finite(angle_rad) { return QUAT_IDENTITY }
+    let (s, c) = std.f32.sin_cos(angle_rad * 0.5)
+    Quat { x: unit.x * s, y: unit.y * s, z: unit.z * s, w: c }.normalize_or_identity()
+}
+
+pub fn Quat.from_rotation_x(angle_rad: f32) -> Quat {
+    let (s, c) = std.f32.sin_cos(angle_rad * 0.5)
+    Quat { x: s, y: 0.0, z: 0.0, w: c }
+}
+
+pub fn Quat.from_rotation_y(angle_rad: f32) -> Quat {
+    let (s, c) = std.f32.sin_cos(angle_rad * 0.5)
+    Quat { x: 0.0, y: s, z: 0.0, w: c }
+}
+
+pub fn Quat.from_rotation_z(angle_rad: f32) -> Quat {
+    let (s, c) = std.f32.sin_cos(angle_rad * 0.5)
+    Quat { x: 0.0, y: 0.0, z: s, w: c }
+}
+
+/// Composes Euler angles in intrinsic `YXZ` order: yaw (`+Y`), then pitch (`+X`), then roll (`+Z`).
+pub fn Quat.from_yaw_pitch_roll(yaw_rad: f32, pitch_rad: f32, roll_rad: f32) -> Quat {
+    let qy = Quat.from_rotation_y(yaw_rad)
+    let qx = Quat.from_rotation_x(pitch_rad)
+    let qz = Quat.from_rotation_z(roll_rad)
+    qy.mul(qx).mul(qz).normalize_or_identity()
+}
+
+/// Hamilton product: `a.mul(b)` applies rotation `b` first, then `a`.
+pub fn Quat.mul(a: Quat, b: Quat) -> Quat {
+    Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    }
+}
+
+/// Rotates a 3D vector by this unit quaternion (`q * v * q^-1`).
+pub fn Quat.rotate_vec3(q: Quat, v: Vec3) -> Vec3 {
+    let u = Vec3.new(q.x, q.y, q.z)
+    let t = u.cross(v).scale(2.0)
+    v.add(t.scale(q.w)).add(u.cross(t))
+}
+
+/// Normalized linear interpolation taking the shortest arc.
+pub fn Quat.nlerp(a: Quat, b: Quat, t: f32) -> Quat {
+    let sign = if a.dot(b) < 0.0 { -1.0 } else { 1.0 }
+    let bx = b.x * sign
+    let by = b.y * sign
+    let bz = b.z * sign
+    let bw = b.w * sign
+    Quat {
+        x: a.x + (bx - a.x) * t,
+        y: a.y + (by - a.y) * t,
+        z: a.z + (bz - a.z) * t,
+        w: a.w + (bw - a.w) * t,
+    }.normalize_or_identity()
+}
+
+/// Spherical linear interpolation taking the shortest arc (falls back to `nlerp` near parallel).
+pub fn Quat.slerp(a: Quat, b: Quat, t: f32) -> Quat {
+    let d = a.dot(b)
+    let sign = if d < 0.0 { -1.0 } else { 1.0 }
+    let cos_theta = std.f32.clamp(d * sign, 0.0, 1.0)
+    if cos_theta > 0.9995 {
+        return a.nlerp(b, t)
+    }
+    let theta = std.f32.acos(cos_theta)
+    let sin_theta = std.f32.sin(theta)
+    if std.f32.abs(sin_theta) < 1e-6 {
+        return a.nlerp(b, t)
+    }
+    let w0 = std.f32.sin((1.0 - t) * theta) / sin_theta
+    let w1 = (std.f32.sin(t * theta) / sin_theta) * sign
+    Quat {
+        x: a.x * w0 + b.x * w1,
+        y: a.y * w0 + b.y * w1,
+        z: a.z * w0 + b.z * w1,
+        w: a.w * w0 + b.w * w1,
+    }.normalize_or_identity()
+}

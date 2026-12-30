@@ -1,0 +1,11 @@
+namespace physics
+
+/// Returns the physics subsystem identifier.
+pub fn name() -> str {
+    "physics"
+}
+
+test "physics smoke" {
+    assert name() == "physics"
+    assert ecs.name() == "ecs"
+}

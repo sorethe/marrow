@@ -1,0 +1,56 @@
+namespace core.det
+
+test "rng is deterministic across identical seeds" {
+    let a = Rng.new(42)
+    let b = Rng.new(42)
+    let c = Rng.new(43)
+    for _ in 0..16 {
+        assert a.next_u64() == b.next_u64()
+    }
+    let d = Rng.new(42)
+    assert d.next_u64() != c.next_u64()
+
+    let r = Rng.new(7)
+    for _ in 0..16 {
+        let f = r.next_f32()
+        assert f >= 0.0 && f < 1.0
+    }
+}
+
+test "state hash canonicalizes negative zero and NaN" {
+    let h1 = StateHash.new()
+    h1.push_f32(0.0)
+    let h2 = StateHash.new()
+    h2.push_f32(-0.0)
+    assert h1.finish() == h2.finish()
+
+    let h3 = StateHash.new()
+    h3.push_f32(std.f32.NAN)
+    let h4 = StateHash.new()
+    h4.push_f32(std.f32.from_bits(0x7fc00123u32))
+    assert h3.finish() == h4.finish()
+
+    let h5 = StateHash.new()
+    h5.push_str("abc")
+    let h6 = StateHash.new()
+    h6.push_str("abd")
+    assert h5.finish() != h6.finish()
+}
+
+test "state hash property: distinct u64 pairs hash deterministically" (seed: u64, mut t: std.Tape) {
+    let x = t.pick_any()
+    let y = t.pick_any()
+    let a = StateHash.new()
+    a.push_u64(x)
+    a.push_u64(y)
+    let b = StateHash.new()
+    b.push_u64(x)
+    b.push_u64(y)
+    assert a.finish() == b.finish()
+    if x != y {
+        let c = StateHash.new()
+        c.push_u64(y)
+        c.push_u64(x)
+        assert a.finish() != c.finish()
+    }
+}

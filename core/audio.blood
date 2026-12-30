@@ -1,0 +1,36 @@
+namespace core.audio
+
+/// Backend-agnostic sound cue identifiers.
+@derive(Copy, Eq, Hash, Show)
+pub enum SoundId {
+    Jump
+    Land
+    Goal
+    Step
+    Custom(u32)
+}
+
+/// Immutable virtual audio trigger emitted by gameplay systems.
+@derive(Copy, Eq)
+pub struct AudioEvent {
+    pub sound: SoundId
+    pub volume: f32
+    pub pitch: f32
+}
+
+/// Constructs a default-volume, default-pitch audio event.
+pub fn AudioEvent.simple(sound: SoundId) -> AudioEvent {
+    AudioEvent { sound, volume: 1.0, pitch: 1.0 }
+}
+
+/// Pure engine audio sink service wired at the composition root.
+pub shareable service AudioSink default core.audio.NullAudio {
+    fn emit(ev: AudioEvent)
+    fn flush()
+}
+
+/// Headless no-op audio sink layer used when running without audio hardware.
+pub layer NullAudio: AudioSink {
+    fn emit(ev: AudioEvent) { let _ = ev }
+    fn flush() {}
+}

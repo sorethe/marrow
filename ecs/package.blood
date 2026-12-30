@@ -1,0 +1,9 @@
+Package {
+    name: "ecs"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "math" }
+    ]
+}

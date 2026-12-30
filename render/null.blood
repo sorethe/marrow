@@ -1,0 +1,111 @@
+namespace render
+
+/// Stateless no-op default `Renderer` layer for headless runs.
+pub layer NullRenderer: Renderer {
+    fn init(width: u32, height: u32) fails { RenderError } {
+        if width == 0 || height == 0 {
+            fail RenderError.InvalidSize { width, height }
+        }
+    }
+    fn resize(width: u32, height: u32) fails { RenderError } {
+        if width == 0 || height == 0 {
+            fail RenderError.InvalidSize { width, height }
+        }
+    }
+    fn submit_frame(frame: RenderFrame) fails { RenderError } {
+        let _ = frame
+    }
+    fn shutdown() {}
+}
+
+/// Recorded summary of the latest frame submitted to `RecordingRenderer`.
+@derive(Eq)
+pub struct RecordedStats {
+    pub frames_submitted: u64
+    pub last_width: u32
+    pub last_height: u32
+    pub last_mesh_count: u64
+    pub last_quad_count: u64
+    pub last_line_count: u64
+    pub last_cam3d_ortho: bool
+    pub last_cam2d_ortho: bool
+    pub last_quad_layers: Vec<f32>
+}
+
+pub fn RecordedStats.empty() -> RecordedStats {
+    RecordedStats {
+        frames_submitted: 0,
+        last_width: 0,
+        last_height: 0,
+        last_mesh_count: 0,
+        last_quad_count: 0,
+        last_line_count: 0,
+        last_cam3d_ortho: false,
+        last_cam2d_ortho: false,
+        last_quad_layers: [],
+    }
+}
+
+/// Inspection service paired with `RecordingRenderer` for headless tests.
+pub shareable service RenderRecordControl {
+    fn stats() -> RecordedStats
+}
+
+/// Stateful headless `Renderer` layer that records submitted packet metadata.
+pub layer RecordingRenderer: Renderer, RenderRecordControl {
+    let state: std.sync.Shared<std.sync.Mutex<RecordedStats>> = std.sync.Shared.new_mutex(RecordedStats.empty())
+
+    fn init(width: u32, height: u32) fails { RenderError } {
+        if width == 0 || height == 0 {
+            fail RenderError.InvalidSize { width, height }
+        }
+        state.with_mutex { mut s =>
+            s.last_width = width
+            s.last_height = height
+        }
+    }
+
+    fn resize(width: u32, height: u32) fails { RenderError } {
+        if width == 0 || height == 0 {
+            fail RenderError.InvalidSize { width, height }
+        }
+        state.with_mutex { mut s =>
+            s.last_width = width
+            s.last_height = height
+        }
+    }
+
+    fn submit_frame(frame: RenderFrame) fails { RenderError } {
+        let layers: Vec<f32> = []
+        for q in frame.quads {
+            layers.push(q.z_layer)
+        }
+        state.with_mutex { mut s =>
+            s.frames_submitted += 1
+            s.last_mesh_count = frame.meshes.len()
+            s.last_quad_count = frame.quads.len()
+            s.last_line_count = frame.lines.len()
+            s.last_cam3d_ortho = frame.camera_3d.is_ortho
+            s.last_cam2d_ortho = frame.camera_2d.is_ortho
+            s.last_quad_layers = move layers
+        }
+    }
+
+    fn shutdown() {}
+
+    fn stats() -> RecordedStats {
+        state.with_mutex { s =>
+            RecordedStats {
+                frames_submitted: s.frames_submitted,
+                last_width: s.last_width,
+                last_height: s.last_height,
+                last_mesh_count: s.last_mesh_count,
+                last_quad_count: s.last_quad_count,
+                last_line_count: s.last_line_count,
+                last_cam3d_ortho: s.last_cam3d_ortho,
+                last_cam2d_ortho: s.last_cam2d_ortho,
+                last_quad_layers: s.last_quad_layers.clone(),
+            }
+        }
+    }
+}

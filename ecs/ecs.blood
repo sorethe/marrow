@@ -1,0 +1,12 @@
+namespace ecs
+
+/// Returns the ecs subsystem identifier.
+pub fn name() -> str {
+    "ecs"
+}
+
+test "ecs smoke" {
+    assert name() == "ecs"
+    assert core.name() == "core"
+    assert math.name() == "math"
+}

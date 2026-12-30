@@ -1,0 +1,126 @@
+namespace ecs
+
+priv fn build_demo_world() -> (World, EntityId) {
+    let w = World.new()
+    let player = w.spawn()
+    w.transforms.set(player, math.Transform3D.from_position(math.Vec3.new(0.0, 1.0, 0.0)))
+    w.prev_transforms.set(player, PrevTransform3D { value: math.TRANSFORM_IDENTITY })
+    w.velocities.set(player, Velocity { linear: math.VEC3_ZERO })
+    w.rigid_bodies.set(player, RigidBody.dynamic(1.0))
+    w.colliders.set(player, Collider.Box { half_extents: math.Vec3.new(0.4, 0.9, 0.4), layer_mask: 1, is_2d_plane: false })
+    w.renderables.set(player, Renderable.Box3D { half_extents: math.Vec3.new(0.4, 0.9, 0.4), color: math.VEC4_ONE, material_id: 0 })
+    w.cameras.set(player, CameraComp {
+        projection: math.Projection.Perspective { fov_y_rad: std.f32.HALF_PI * 0.8, aspect: 16.0 / 9.0, near: 0.1, far: 100.0 },
+        yaw: 0.0,
+        pitch: 0.0,
+        third_person: false,
+        follow_distance: 4.0,
+        active: true,
+    })
+    w.players.set(player, PlayerController.default())
+    w.grounded.set(player, Grounded { on_ground: true, coyote_timer: 0.12, jump_buffer_timer: 0.0 })
+    w.names.set(player, NameTag { label: "player" })
+
+    let sprite = w.spawn()
+    w.transforms.set(sprite, math.Transform3D.to_2d_layer(math.Vec2.new(0.5, 0.5), 0.25, 0.0, math.VEC2_ONE))
+    w.renderables.set(sprite, Renderable.Sprite2D { size: math.Vec2.new(16.0, 16.0), z_layer: 0.25, color: math.VEC4_ONE, texture_id: 0 })
+    w.rigid_bodies.set(sprite, RigidBody.static_body())
+
+    (w, player)
+}
+
+priv fn make_test_tape() -> core.input.InputTape {
+    let st = core.input.InputState.new()
+    let tape = core.input.InputTape.new()
+    for tick in 0..120 {
+        st.set_key(.W, tick >= 5 && tick < 90)
+        st.set_key(.D, tick >= 40 && tick < 80)
+        st.set_key(.Space, tick == 20 || tick == 21)
+        st.set_key(.C, tick == 60)
+        if tick >= 10 && tick < 30 {
+            st.add_look(0.02, -0.005)
+        }
+        tape.record(st.snapshot())
+    }
+    tape
+}
+
+test "ecs generational ids prevent stale handle aliasing" {
+    let w = World.new()
+    let e1 = w.spawn()
+    w.transforms.set(e1, math.Transform3D.from_position(math.Vec3.new(3.0, 0.0, 0.0)))
+    assert w.is_alive(e1)
+    assert w.transforms.get_view(e1) is .Some(_)
+
+    assert w.despawn(e1)
+    assert !w.despawn(e1)
+    assert !w.is_alive(e1)
+    assert w.transforms.get_view(e1) is .None
+
+    let e2 = w.spawn()
+    assert e2.index == e1.index
+    assert e2.generation > e1.generation
+    assert w.is_alive(e2)
+    assert !w.is_alive(e1)
+    assert w.transforms.get_view(e1) is .None
+    assert w.transforms.get_view(e2) is .None
+}
+
+test "ecs property: random spawn/despawn/component sequence matches oracle" (seed: u64, mut t: std.Tape) {
+    let w = World.new()
+    let live: Vec<EntityId> = []
+    let dead: Vec<EntityId> = []
+    let ops = t.uint_span(8, 48)
+    for step in 0..ops {
+        let act = t.pick(3)
+        if act == 0 || live.is_empty() {
+            let id = w.spawn()
+            let val = math.Vec3.new(step.to_f32(), id.index.to_f32(), id.generation.to_f32())
+            w.velocities.set(id, Velocity { linear: val })
+            live.push(id)
+        } else if act == 1 {
+            let pick_i = t.pick(live.len())
+            let id = live.swap_remove(pick_i) catch { std.NotFound => ENTITY_NULL }
+            assert w.despawn(id)
+            dead.push(id)
+        } else {
+            let pick_i = t.pick(live.len())
+            let id = live[pick_i]
+            assert w.is_alive(id)
+            assert w.velocities.get_view(id) is .Some(_)
+        }
+    }
+    for d in dead {
+        assert !w.is_alive(d)
+        assert w.velocities.get_view(d) is .None
+    }
+    let sorted = w.alive_sorted()
+    assert sorted.len() == live.len()
+    for i in 1..sorted.len() {
+        assert sorted[i - 1].index < sorted[i].index
+    }
+}
+
+test "ecs deterministic two-run simulation produces identical StateHash" {
+    let tape = make_test_tape()
+    let dt: f32 = 1.0 / 60.0
+
+    let (w1, p1) = build_demo_world()
+    let (w2, p2) = build_demo_world()
+    for tick in 0..tape.frames.len() {
+        let frame = tape.at(tick)
+        sys_step_world(mut w1, frame, dt)
+        sys_step_world(mut w2, frame, dt)
+    }
+
+    let h1 = w1.hash_state()
+    let h2 = w2.hash_state()
+    assert h1 == h2
+    assert w1.tick_count == 120
+    assert w2.tick_count == 120
+
+    let .Some(tr1) = w1.transforms.get_view(p1) else { fail std.NotFound {} }
+    let .Some(tr2) = w2.transforms.get_view(p2) else { fail std.NotFound {} }
+    assert tr1 == tr2
+    assert tr1.position.z < 0.0
+}

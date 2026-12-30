@@ -1,0 +1,97 @@
+namespace math
+
+/// Unified 3D transform used for both 3D entities and 2D layered sprites/quads.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Transform3D {
+    pub position: Vec3
+    pub rotation: Quat
+    pub scale: Vec3
+}
+
+pub const TRANSFORM_IDENTITY: Transform3D = Transform3D {
+    position: Vec3 { x: 0.0, y: 0.0, z: 0.0 },
+    rotation: Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 },
+    scale: Vec3 { x: 1.0, y: 1.0, z: 1.0 },
+}
+
+pub fn Transform3D.new(position: Vec3, rotation: Quat, scale: Vec3) -> Transform3D {
+    Transform3D { position, rotation, scale }
+}
+
+pub fn Transform3D.from_position(position: Vec3) -> Transform3D {
+    Transform3D { position, rotation: QUAT_IDENTITY, scale: VEC3_ONE }
+}
+
+/// Builds a 2D sprite/quad transform on the XY plane ordered by `z_layer`.
+pub fn Transform3D.to_2d_layer(xy: Vec2, z_layer: f32, rot_z_rad: f32, scale_xy: Vec2) -> Transform3D {
+    Transform3D {
+        position: Vec3.new(xy.x, xy.y, z_layer),
+        rotation: Quat.from_rotation_z(rot_z_rad),
+        scale: Vec3.new(scale_xy.x, scale_xy.y, 1.0),
+    }
+}
+
+pub fn Transform3D.to_matrix(t: Transform3D) -> Mat4 {
+    Mat4.from_scale_rotation_translation(t.scale, t.rotation, t.position)
+}
+
+pub fn Transform3D.forward(t: Transform3D) -> Vec3 {
+    t.rotation.rotate_vec3(VEC3_NEG_Z)
+}
+
+pub fn Transform3D.right(t: Transform3D) -> Vec3 {
+    t.rotation.rotate_vec3(VEC3_X)
+}
+
+pub fn Transform3D.up(t: Transform3D) -> Vec3 {
+    t.rotation.rotate_vec3(VEC3_Y)
+}
+
+pub fn Transform3D.lerp(a: Transform3D, b: Transform3D, t: f32) -> Transform3D {
+    Transform3D {
+        position: a.position.lerp(b.position, t),
+        rotation: a.rotation.nlerp(b.rotation, t),
+        scale: a.scale.lerp(b.scale, t),
+    }
+}
+
+/// Unified camera projection supporting both 3D perspective and 2D/UI orthographic modes.
+@derive(Copy, Eq)
+pub enum Projection {
+    Perspective { fov_y_rad: f32, aspect: f32, near: f32, far: f32 }
+    Orthographic { left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32 }
+}
+
+/// Unified camera using right-handed `[0.0, 1.0]` clip-space depth.
+@derive(Eq)
+pub struct Camera {
+    pub transform: Transform3D
+    pub projection: Projection
+}
+
+pub fn Camera.new(transform: Transform3D, projection: Projection) -> Camera {
+    Camera { transform, projection }
+}
+
+pub fn Camera.view_matrix(c: Camera) -> Mat4 {
+    let eye = c.transform.position
+    let fwd = c.transform.forward()
+    let up = c.transform.up()
+    Mat4.look_to_rh(eye, fwd, up)
+}
+
+pub fn Camera.proj_matrix(c: Camera) -> Mat4 {
+    match c.projection {
+        .Perspective { fov_y_rad, aspect, near, far } => {
+            Mat4.perspective_rh_zo(fov_y_rad, aspect, near, far)
+        }
+        .Orthographic { left, right, bottom, top, near, far } => {
+            Mat4.orthographic_rh_zo(left, right, bottom, top, near, far)
+        }
+    }
+}
+
+pub fn Camera.view_proj_matrix(c: Camera) -> Mat4 {
+    c.proj_matrix().mul(c.view_matrix())
+}

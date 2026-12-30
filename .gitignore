@@ -1,0 +1,12 @@
+.blood/
+blood-ref/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+*.log
+*.tmp
+

@@ -1,0 +1,14 @@
+Package {
+    name: "demo"
+    version: "0.1.0"
+    entry: "demo.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "math" }
+        Dep { name: "ecs" }
+        Dep { name: "physics" }
+        Dep { name: "platform", caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "render" }
+    ]
+}

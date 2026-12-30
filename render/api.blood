@@ -1,0 +1,106 @@
+namespace render
+
+/// Returns the render subsystem identifier.
+pub fn name() -> str {
+    "render"
+}
+
+/// Typed errors emitted by renderer backends.
+@derive(Eq, Show)
+pub enum RenderError {
+    NotInitialized
+    SurfaceLost
+    InvalidMesh { detail: str }
+    InvalidSize { width: u32, height: u32 }
+    BackendError { detail: str }
+}
+
+/// Built-in procedural primitive kinds.
+@derive(Copy, Eq, Hash, Show)
+pub enum MeshKind {
+    Cube
+    Sphere
+    Quad
+}
+
+/// Camera uniforms uploaded to 3D and orthographic 2D passes.
+@derive(Eq)
+pub struct CameraUniforms {
+    pub view: math.Mat4
+    pub proj: math.Mat4
+    pub view_proj: math.Mat4
+    pub eye_pos: math.Vec3
+    pub is_ortho: bool
+}
+
+/// Extracts backend-agnostic `CameraUniforms` from a unified `math.Camera`.
+pub fn CameraUniforms.from_camera(cam: math.Camera) -> CameraUniforms {
+    let view = cam.view_matrix()
+    let proj = cam.proj_matrix()
+    let is_ortho = cam.projection is .Orthographic { .. }
+    CameraUniforms {
+        view,
+        proj,
+        view_proj: proj.mul(view),
+        eye_pos: cam.transform.position,
+        is_ortho,
+    }
+}
+
+/// 3D mesh draw command.
+@derive(Eq)
+pub struct MeshCmd {
+    pub transform: math.Mat4
+    pub mesh: MeshKind
+    pub color: math.Vec4
+    pub material_id: u32
+    pub texture_id: u32
+}
+
+/// Unified 2D quad/sprite draw command sorted deterministically by `z_layer`.
+@derive(Eq)
+pub struct QuadCmd {
+    pub transform: math.Transform3D
+    pub size: math.Vec2
+    pub z_layer: f32
+    pub uv_min: math.Vec2
+    pub uv_max: math.Vec2
+    pub color: math.Vec4
+    pub texture_id: u32
+    pub order: u64
+}
+
+/// Optional debug wireframe line command.
+@derive(Copy, Eq)
+pub struct LineCmd {
+    pub start: math.Vec3
+    pub end: math.Vec3
+    pub color: math.Vec4
+}
+
+/// Backend-agnostic texture metadata (straight RGBA8 texels).
+@derive(Copy, Eq, Show)
+pub struct TextureDesc {
+    pub id: u32
+    pub width: u32
+    pub height: u32
+    pub rgba_len: u64
+}
+
+/// Complete immutable-per-frame render packet consumed by any `Renderer` layer.
+pub struct RenderFrame {
+    pub camera_3d: CameraUniforms
+    pub camera_2d: CameraUniforms
+    pub clear_color: math.Vec4
+    pub meshes: Vec<MeshCmd>
+    pub quads: Vec<QuadCmd>
+    pub lines: Vec<LineCmd>
+}
+
+/// Backend-agnostic renderer service interface (swap `NullRenderer` / D3D12 / Linux Vulkan).
+pub shareable service Renderer default render.NullRenderer {
+    fn init(width: u32, height: u32) fails { RenderError }
+    fn resize(width: u32, height: u32) fails { RenderError }
+    fn submit_frame(frame: RenderFrame) fails { RenderError }
+    fn shutdown()
+}

@@ -1,0 +1,16 @@
+namespace core.audio
+
+priv fn trigger_jump() needs { AudioSink } {
+    AudioSink.emit(AudioEvent.simple(.Jump))
+    AudioSink.flush()
+}
+
+test "null audio sink handles emitted events headlessly" {
+    provide { NullAudio } {
+        trigger_jump()
+        AudioSink.emit(AudioEvent { sound: .Land, volume: 0.75, pitch: 1.1 })
+        AudioSink.flush()
+    }
+    let ev = AudioEvent.simple(.Goal)
+    assert ev.sound == .Goal && ev.volume == 1.0 && ev.pitch == 1.0
+}

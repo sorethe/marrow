@@ -1,0 +1,64 @@
+namespace platform
+
+/// Returns the platform subsystem identifier.
+pub fn name() -> str {
+    "platform"
+}
+
+/// Platform-boundary error categories.
+@derive(Eq, Show)
+pub enum PlatformError {
+    InvalidAssetRoot { raw: str, reason: str }
+    InvalidAssetPath { raw: str, reason: str }
+    WindowInitFailed { reason: str }
+    ClockError { detail: str }
+    IoError { path: str, detail: str }
+}
+
+/// Backend-agnostic window creation configuration.
+@derive(Eq)
+pub struct WindowConfig {
+    pub title: str
+    pub width: u32
+    pub height: u32
+    pub vsync: bool
+    pub capture_cursor: bool
+}
+
+pub fn WindowConfig.default() -> WindowConfig {
+    WindowConfig {
+        title: "Blood Engine",
+        width: 1280,
+        height: 720,
+        vsync: true,
+        capture_cursor: false,
+    }
+}
+
+/// Normalized window & input events emitted by OS host adapters.
+@derive(Copy, Eq)
+pub enum WindowEvent {
+    CloseRequested
+    Resized { width: u32, height: u32 }
+    KeyEvent { key: core.input.Key, down: bool }
+    MouseMove { dx: f32, dy: f32 }
+    FocusChanged { focused: bool }
+}
+
+/// Mutable host window state updated as platform events are pumped.
+@derive(Copy, Eq)
+pub struct WindowState {
+    pub width: u32
+    pub height: u32
+    pub focused: bool
+    pub close_requested: bool
+}
+
+pub fn WindowState.from_config(cfg: WindowConfig) -> WindowState {
+    WindowState {
+        width: if cfg.width > 0 { cfg.width } else { 1 },
+        height: if cfg.height > 0 { cfg.height } else { 1 },
+        focused: true,
+        close_requested: false,
+    }
+}

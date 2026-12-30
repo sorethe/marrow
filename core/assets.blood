@@ -1,0 +1,214 @@
+namespace core.assets
+
+/// Kinds of engine assets tracked by `AssetStore`.
+@derive(Copy, Eq, Hash, Show)
+pub enum AssetKind {
+    Text
+    Bytes
+}
+
+/// Typed generational handle preventing stale reference aliasing after unload.
+@derive(Copy, Eq, Hash, Show)
+pub struct AssetHandle {
+    pub index: u32
+    pub generation: u32
+    pub kind: AssetKind
+}
+
+/// Errors returned by asset path validation and `AssetStore` operations.
+@derive(Eq, Show)
+pub enum AssetError {
+    InvalidPath { raw: str, reason: str }
+    Missing { path: str }
+    Malformed { path: str, detail: str }
+    IoError { path: str, detail: str }
+}
+
+/// Validated canonical forward-slash relative asset key.
+@derive(Eq, Show)
+pub struct AssetPath {
+    pub raw: str
+}
+
+/// Validates a canonical `/` relative asset path (no leading `/`, drive prefix, `..`, `.`, or backslash).
+pub fn AssetPath.parse(input: str) -> AssetPath fails { AssetError } {
+    if input.is_empty() {
+        fail AssetError.InvalidPath { raw: input.clone(), reason: "empty path" }
+    }
+    let len = input.len()
+    let first = input.byte(0)
+    // Reject leading '/' (47) or backslash (92).
+    if first == 47u8 || first == 92u8 {
+        fail AssetError.InvalidPath { raw: input.clone(), reason: "path must be relative" }
+    }
+    // Reject Windows drive prefix like C:... (colon is ASCII 58).
+    if len >= 2 && input.byte(1) == 58u8 {
+        fail AssetError.InvalidPath { raw: input.clone(), reason: "drive letters are forbidden" }
+    }
+    // Reject raw backslash anywhere (ASCII 92), NUL (0), or colon (58).
+    for i in 0..len {
+        let b = input.byte(i)
+        if b == 92u8 {
+            fail AssetError.InvalidPath { raw: input.clone(), reason: "backslash separator forbidden" }
+        }
+        if b == 0u8 || b == 58u8 {
+            fail AssetError.InvalidPath { raw: input.clone(), reason: "invalid character in path" }
+        }
+    }
+    let segs = input.split("/")
+    for seg in segs {
+        if seg.is_empty() {
+            fail AssetError.InvalidPath { raw: input.clone(), reason: "empty path segment" }
+        }
+        if seg == "." || seg == ".." {
+            fail AssetError.InvalidPath { raw: input.clone(), reason: "relative traversal forbidden" }
+        }
+    }
+    AssetPath { raw: input.clone() }
+}
+
+/// Joins a virtual root prefix (using `/`) with a validated `AssetPath`.
+pub fn AssetPath.with_root(p: AssetPath, root: str) -> str {
+    if root.is_empty() || root == "/" {
+        "/${p.raw}"
+    } else if root.ends_with("/") {
+        "${root}${p.raw}"
+    } else {
+        "${root}/${p.raw}"
+    }
+}
+
+priv struct AssetSlot {
+    pub generation: u32
+    pub alive: bool
+    pub kind: AssetKind
+    pub path: str
+    pub text_data: str
+    pub byte_data: Vec<u8>
+}
+
+/// Generational in-memory asset cache backed by `std.sys.Fs` for loads.
+pub struct AssetStore {
+    pub root: str
+    priv slots: Vec<AssetSlot>
+    priv free_list: Vec<u32>
+}
+
+/// Creates an `AssetStore` resolving canonical asset keys under `root`.
+pub fn AssetStore.new(root: str) -> AssetStore {
+    AssetStore {
+        root: root.clone(),
+        slots: [],
+        free_list: [],
+    }
+}
+
+priv fn alloc_slot(mut store: AssetStore, kind: AssetKind, move path: str, move text_data: str, move byte_data: Vec<u8>) -> AssetHandle {
+    let popped = store.free_list.pop() catch { std.NotFound => std.u32.MAX }
+    if popped != std.u32.MAX {
+        let idx = popped.to_u64()
+        let gen = store.slots[idx].generation
+        store.slots[idx] = AssetSlot {
+            generation: gen,
+            alive: true,
+            kind,
+            path,
+            text_data,
+            byte_data,
+        }
+        AssetHandle { index: popped, generation: gen, kind }
+    } else {
+        let idx = store.slots.len().to_u32()
+        store.slots.push(AssetSlot {
+            generation: 1,
+            alive: true,
+            kind,
+            path,
+            text_data,
+            byte_data,
+        })
+        AssetHandle { index: idx, generation: 1, kind }
+    }
+}
+
+/// Loads a UTF-8 text asset through `std.sys.Fs` after validating the canonical path.
+pub fn AssetStore.load_text(mut s: AssetStore, key: str) -> AssetHandle needs { std.sys.Fs } fails { AssetError } {
+    let ap = AssetPath.parse(key)?
+    let full = ap.with_root(s.root)
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => {
+            fail AssetError.IoError { path: ap.raw, detail: "exists check failed" }
+        }
+    }
+    if !exists {
+        fail AssetError.Missing { path: ap.raw }
+    }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => {
+            fail AssetError.IoError { path: ap.raw, detail: "read_text failed" }
+        }
+        std.Malformed { .. } => {
+            fail AssetError.Malformed { path: ap.raw, detail: "invalid utf-8" }
+        }
+    }
+    alloc_slot(mut s, .Text, move ap.raw, move text, [])
+}
+
+/// Loads raw asset bytes through `std.sys.Fs` after validating the canonical path.
+pub fn AssetStore.load_bytes(mut s: AssetStore, key: str) -> AssetHandle needs { std.sys.Fs } fails { AssetError } {
+    let ap = AssetPath.parse(key)?
+    let full = ap.with_root(s.root)
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => {
+            fail AssetError.IoError { path: ap.raw, detail: "exists check failed" }
+        }
+    }
+    if !exists {
+        fail AssetError.Missing { path: ap.raw }
+    }
+    let data = std.sys.Fs.read(full) catch {
+        std.sys.IoError { .. } => {
+            fail AssetError.IoError { path: ap.raw, detail: "read failed" }
+        }
+    }
+    alloc_slot(mut s, .Bytes, move ap.raw, "", move data)
+}
+
+/// Borrows loaded text if `handle` is live and matches `.Text`.
+pub fn AssetStore.get_text(s: AssetStore, handle: AssetHandle) -> Option<view str> {
+    let .Some(slot) = s.slots.get_view(handle.index.to_u64()) else { return .None }
+    if !slot.alive || slot.generation != handle.generation || !(slot.kind is .Text) {
+        return .None
+    }
+    .Some(slot.text_data)
+}
+
+/// Borrows loaded bytes if `handle` is live and matches `.Bytes`.
+pub fn AssetStore.get_bytes(s: AssetStore, handle: AssetHandle) -> Option<[u8]> {
+    let idx = handle.index.to_u64()
+    if idx >= s.slots.len() { return .None }
+    if !s.slots[idx].alive || s.slots[idx].generation != handle.generation || !(s.slots[idx].kind is .Bytes) {
+        return .None
+    }
+    .Some(s.slots[idx].byte_data.view_of())
+}
+
+/// Unloads `handle` and bumps its slot generation so stale handles never alias.
+pub fn AssetStore.unload(mut s: AssetStore, handle: AssetHandle) -> bool {
+    let idx = handle.index.to_u64()
+    if idx >= s.slots.len() { return false }
+    if !s.slots[idx].alive || s.slots[idx].generation != handle.generation {
+        return false
+    }
+    let next_gen = s.slots[idx].generation + 1
+    s.slots[idx] = AssetSlot {
+        generation: next_gen,
+        alive: false,
+        kind: .Text,
+        path: "",
+        text_data: "",
+        byte_data: [],
+    }
+    s.free_list.push(handle.index)
+    true
+}

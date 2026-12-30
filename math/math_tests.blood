@@ -1,0 +1,109 @@
+namespace math
+
+priv fn approx(a: f32, b: f32, eps: f32) -> bool {
+    std.f32.abs(a - b) <= eps
+}
+
+priv fn draw_f32_range(mut t: std.Tape, lo: f32, hi: f32) -> f32 {
+    let u = t.uint_span(0, 10000).to_f32() / 10000.0
+    lo + (hi - lo) * u
+}
+
+test "vec3 basis cross products follow right-handed rule" {
+    assert VEC3_X.cross(VEC3_Y).approx_eq(VEC3_Z, 1e-5)
+    assert VEC3_Y.cross(VEC3_Z).approx_eq(VEC3_X, 1e-5)
+    assert VEC3_Z.cross(VEC3_X).approx_eq(VEC3_Y, 1e-5)
+    assert VEC3_ZERO.try_normalize() is .None
+}
+
+test "projection matrices map near and far planes into clip depth [0, 1]" {
+    let near: f32 = 0.5
+    let far: f32 = 50.0
+    let persp = Mat4.perspective_rh_zo(std.f32.HALF_PI, 16.0 / 9.0, near, far)
+    let cn = persp.mul_vec4(Vec4.new(0.0, 0.0, -near, 1.0))
+    let cf = persp.mul_vec4(Vec4.new(0.0, 0.0, -far, 1.0))
+    assert approx(cn.z / cn.w, 0.0, 1e-4)
+    assert approx(cf.z / cf.w, 1.0, 1e-4)
+
+    let ortho = Mat4.orthographic_rh_zo(-10.0, 10.0, -5.0, 5.0, 1.0, 100.0)
+    let on = ortho.mul_vec4(Vec4.new(0.0, 0.0, -1.0, 1.0))
+    let of = ortho.mul_vec4(Vec4.new(0.0, 0.0, -100.0, 1.0))
+    assert approx(on.z / on.w, 0.0, 1e-4)
+    assert approx(of.z / of.w, 1.0, 1e-4)
+}
+
+test "transform3d trs, 2d layer, and camera matrices" {
+    let tr = Transform3D.new(
+        Vec3.new(2.0, 3.0, -4.0),
+        Quat.from_rotation_y(std.f32.HALF_PI),
+        Vec3.new(2.0, 2.0, 2.0),
+    )
+    let m = tr.to_matrix()
+    let pt = m.transform_point3(VEC3_X)
+    assert pt.approx_eq(Vec3.new(2.0, 3.0, -6.0), 1e-4)
+
+    let layer = Transform3D.to_2d_layer(Vec2.new(10.0, 20.0), 0.75, 0.0, Vec2.new(3.0, 4.0))
+    assert approx(layer.position.z, 0.75, 1e-6)
+    assert approx(layer.scale.z, 1.0, 1e-6)
+
+    let cam = Camera.new(
+        Transform3D.from_position(Vec3.new(0.0, 2.0, 5.0)),
+        Projection.Perspective { fov_y_rad: std.f32.HALF_PI, aspect: 1.0, near: 0.1, far: 100.0 },
+    )
+    let vp = cam.view_proj_matrix()
+    let clip = vp.mul_vec4(Vec4.new(0.0, 2.0, 0.0, 1.0))
+    let ndc_z = clip.z / clip.w
+    assert ndc_z >= 0.0 && ndc_z <= 1.0
+}
+
+test "aabb and sphere ray intersections" {
+    let box = Aabb3D.from_center_extents(VEC3_ZERO, Vec3.splat(1.0))
+    let sph = Sphere.new(Vec3.new(0.0, 0.0, 0.0), 1.0)
+    let ray = Ray.new(Vec3.new(0.0, 0.0, 5.0), VEC3_NEG_Z)
+    let tb = box.ray_intersect(ray) ?? -1.0
+    let ts = sph.ray_intersect(ray) ?? -1.0
+    assert approx(tb, 4.0, 1e-4)
+    assert approx(ts, 4.0, 1e-4)
+    assert box.intersects_sphere(sph)
+    assert sph.intersects_aabb(box)
+}
+
+test "math property: cross orthogonality and quaternion unit norm" (seed: u64, mut t: std.Tape) {
+    let a = Vec3.new(draw_f32_range(mut t, -10.0, 10.0), draw_f32_range(mut t, -10.0, 10.0), draw_f32_range(mut t, -10.0, 10.0))
+    let b = Vec3.new(draw_f32_range(mut t, -10.0, 10.0), draw_f32_range(mut t, -10.0, 10.0), draw_f32_range(mut t, -10.0, 10.0))
+    let c = a.cross(b)
+    assert approx(c.dot(a), 0.0, 1e-2)
+    assert approx(c.dot(b), 0.0, 1e-2)
+
+    let axis = Vec3.new(draw_f32_range(mut t, -1.0, 1.0), draw_f32_range(mut t, -1.0, 1.0), draw_f32_range(mut t, -1.0, 1.0))
+    let angle = draw_f32_range(mut t, -std.f32.PI, std.f32.PI)
+    let q = Quat.from_axis_angle(axis, angle)
+    assert approx(q.length(), 1.0, 1e-4)
+    let rot_a = q.rotate_vec3(a)
+    assert approx(rot_a.length(), a.length(), 1e-2)
+}
+
+test "math property: perspective depth monotonic in [0, 1]" (seed: u64, mut t: std.Tape) {
+    let near: f32 = 0.25
+    let far: f32 = 100.0
+    let p = Mat4.perspective_rh_zo(std.f32.HALF_PI * 0.8, 16.0 / 9.0, near, far)
+    let z = draw_f32_range(mut t, near, far)
+    let clip = p.mul_vec4(Vec4.new(0.0, 0.0, -z, 1.0))
+    let ndc_z = clip.z / clip.w
+    assert ndc_z >= -1e-4 && ndc_z <= 1.0001
+}
+
+test "math property: aabb and sphere overlap symmetry" (seed: u64, mut t: std.Tape) {
+    let c1 = Vec3.new(draw_f32_range(mut t, -5.0, 5.0), draw_f32_range(mut t, -5.0, 5.0), draw_f32_range(mut t, -5.0, 5.0))
+    let c2 = Vec3.new(draw_f32_range(mut t, -5.0, 5.0), draw_f32_range(mut t, -5.0, 5.0), draw_f32_range(mut t, -5.0, 5.0))
+    let he1 = Vec3.new(draw_f32_range(mut t, 0.1, 2.0), draw_f32_range(mut t, 0.1, 2.0), draw_f32_range(mut t, 0.1, 2.0))
+    let he2 = Vec3.new(draw_f32_range(mut t, 0.1, 2.0), draw_f32_range(mut t, 0.1, 2.0), draw_f32_range(mut t, 0.1, 2.0))
+    let b1 = Aabb3D.from_center_extents(c1, he1)
+    let b2 = Aabb3D.from_center_extents(c2, he2)
+    assert b1.intersects_aabb(b2) == b2.intersects_aabb(b1)
+
+    let s1 = Sphere.new(c1, draw_f32_range(mut t, 0.1, 2.0))
+    let s2 = Sphere.new(c2, draw_f32_range(mut t, 0.1, 2.0))
+    assert s1.intersects_sphere(s2) == s2.intersects_sphere(s1)
+    assert b1.intersects_sphere(s2) == s2.intersects_aabb(b1)
+}

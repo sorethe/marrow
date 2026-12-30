@@ -1,0 +1,92 @@
+namespace render
+
+/// Interpolates between previous and current fixed-timestep transforms using `alpha` in `[0, 1]`.
+pub fn interpolate_transform(prev: math.Transform3D, cur: math.Transform3D, alpha: f32) -> math.Transform3D {
+    let t = if !std.f32.is_finite(alpha) {
+        1.0
+    } else if alpha < 0.0 {
+        0.0
+    } else if alpha > 1.0 {
+        1.0
+    } else {
+        alpha
+    }
+    math.Transform3D.lerp(prev, cur, t)
+}
+
+/// Deterministic command collector that sorts `QuadCmd` back-to-front by `z_layer` (stable tie-break).
+pub struct DrawQueue {
+    pub meshes: Vec<MeshCmd>
+    pub quads: Vec<QuadCmd>
+    pub lines: Vec<LineCmd>
+    priv next_order: u64
+}
+
+pub fn DrawQueue.new() -> DrawQueue {
+    DrawQueue { meshes: [], quads: [], lines: [], next_order: 0 }
+}
+
+pub fn DrawQueue.clear(mut q: DrawQueue) {
+    q.meshes.clear()
+    q.quads.clear()
+    q.lines.clear()
+    q.next_order = 0
+}
+
+pub fn DrawQueue.push_mesh(mut q: DrawQueue, move cmd: MeshCmd) {
+    q.meshes.push(move cmd)
+}
+
+pub fn DrawQueue.push_quad(
+    mut q: DrawQueue,
+    transform: math.Transform3D,
+    size: math.Vec2,
+    z_layer: f32,
+    uv_min: math.Vec2,
+    uv_max: math.Vec2,
+    color: math.Vec4,
+    texture_id: u32,
+) {
+    let ord = q.next_order
+    q.next_order += 1
+    q.quads.push(QuadCmd { transform, size, z_layer, uv_min, uv_max, color, texture_id, order: ord })
+}
+
+pub fn DrawQueue.push_line(mut q: DrawQueue, cmd: LineCmd) {
+    q.lines.push(cmd)
+}
+
+priv fn sort_quads_by_z_layer(mut quads: Vec<QuadCmd>) {
+    quads.sort_by { a, b =>
+        if a.z_layer < b.z_layer {
+            Ordering.Less
+        } else if a.z_layer > b.z_layer {
+            Ordering.Greater
+        } else if a.order < b.order {
+            Ordering.Less
+        } else if a.order > b.order {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+}
+
+/// Consumes queued draw commands into a sorted immutable `RenderFrame`.
+pub fn DrawQueue.finalize(
+    move q: DrawQueue,
+    cam_3d: math.Camera,
+    cam_2d: math.Camera,
+    clear_color: math.Vec4,
+) -> RenderFrame {
+    let quads = q.quads
+    sort_quads_by_z_layer(mut quads)
+    RenderFrame {
+        camera_3d: CameraUniforms.from_camera(cam_3d),
+        camera_2d: CameraUniforms.from_camera(cam_2d),
+        clear_color,
+        meshes: q.meshes,
+        quads,
+        lines: q.lines,
+    }
+}

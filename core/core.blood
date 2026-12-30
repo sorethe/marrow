@@ -1,0 +1,10 @@
+namespace core
+
+/// Returns the core subsystem identifier.
+pub fn name() -> str {
+    "core"
+}
+
+test "core smoke" {
+    assert name() == "core"
+}

@@ -1,0 +1,205 @@
+namespace core.input
+
+/// Backend-agnostic virtual key identifiers.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Key {
+    W
+    A
+    S
+    D
+    Up
+    Down
+    Left
+    Right
+    Space
+    Q
+    E
+    R
+    C
+    Shift
+    Escape
+}
+
+/// Bitmask constants for digital actions inside `InputFrame`.
+pub const BTN_FORWARD: u32 = 1 << 0
+pub const BTN_BACK: u32 = 1 << 1
+pub const BTN_LEFT: u32 = 1 << 2
+pub const BTN_RIGHT: u32 = 1 << 3
+pub const BTN_JUMP: u32 = 1 << 4
+pub const BTN_SPRINT: u32 = 1 << 5
+pub const BTN_RESET: u32 = 1 << 6
+pub const BTN_CAMERA_TOGGLE: u32 = 1 << 7
+pub const BTN_LOOK_LEFT: u32 = 1 << 8
+pub const BTN_LOOK_RIGHT: u32 = 1 << 9
+pub const BTN_QUIT: u32 = 1 << 10
+
+/// Maps a backend-agnostic key to its action bit, if bound.
+pub fn key_bit(k: Key) -> u32 {
+    match k {
+        .W | .Up => BTN_FORWARD,
+        .S | .Down => BTN_BACK,
+        .A | .Left => BTN_LEFT,
+        .D | .Right => BTN_RIGHT,
+        .Space => BTN_JUMP,
+        .Shift => BTN_SPRINT,
+        .R => BTN_RESET,
+        .C => BTN_CAMERA_TOGGLE,
+        .Q => BTN_LOOK_LEFT,
+        .E => BTN_LOOK_RIGHT,
+        .Escape => BTN_QUIT,
+    }
+}
+
+/// Immutable-per-tick input snapshot consumed by simulation systems.
+@derive(Copy, Eq)
+pub struct InputFrame {
+    pub move_x: f32
+    pub move_y: f32
+    pub look_yaw_delta: f32
+    pub look_pitch_delta: f32
+    pub jump_pressed: bool
+    pub jump_held: bool
+    pub reset_pressed: bool
+    pub toggle_camera_pressed: bool
+    pub quit_pressed: bool
+    pub buttons_down: u32
+    pub buttons_prev: u32
+}
+
+/// Returns a neutral input frame with no active movement or actions.
+pub fn InputFrame.empty() -> InputFrame {
+    InputFrame {
+        move_x: 0.0,
+        move_y: 0.0,
+        look_yaw_delta: 0.0,
+        look_pitch_delta: 0.0,
+        jump_pressed: false,
+        jump_held: false,
+        reset_pressed: false,
+        toggle_camera_pressed: false,
+        quit_pressed: false,
+        buttons_down: 0,
+        buttons_prev: 0,
+    }
+}
+
+/// Returns true on the single tick where `mask` transitioned from up to down.
+pub fn InputFrame.just_pressed(f: InputFrame, mask: u32) -> bool {
+    (f.buttons_down & mask) != 0 && (f.buttons_prev & mask) == 0
+}
+
+/// Returns true on the single tick where `mask` transitioned from down to up.
+pub fn InputFrame.just_released(f: InputFrame, mask: u32) -> bool {
+    (f.buttons_down & mask) == 0 && (f.buttons_prev & mask) != 0
+}
+
+/// Returns true while `mask` is currently held down.
+pub fn InputFrame.is_held(f: InputFrame, mask: u32) -> bool {
+    (f.buttons_down & mask) != 0
+}
+
+/// Mutable per-frame input accumulator that snapshots into `InputFrame` ticks.
+@derive(Copy)
+pub struct InputState {
+    pub buttons_down: u32
+    pub buttons_prev: u32
+    pub pending_yaw: f32
+    pub pending_pitch: f32
+}
+
+/// Creates a cleared `InputState`.
+pub fn InputState.new() -> InputState {
+    InputState {
+        buttons_down: 0,
+        buttons_prev: 0,
+        pending_yaw: 0.0,
+        pending_pitch: 0.0,
+    }
+}
+
+/// Updates key state from a backend key event.
+pub fn InputState.set_key(mut s: InputState, k: Key, down: bool) {
+    let bit = key_bit(k)
+    if down {
+        s.buttons_down |= bit
+    } else {
+        s.buttons_down &= ~bit
+    }
+}
+
+/// Accumulates relative look delta (radians) until the next `snapshot`.
+pub fn InputState.add_look(mut s: InputState, yaw_delta: f32, pitch_delta: f32) {
+    if std.f32.is_finite(yaw_delta) {
+        s.pending_yaw += yaw_delta
+    }
+    if std.f32.is_finite(pitch_delta) {
+        s.pending_pitch += pitch_delta
+    }
+}
+
+/// Produces an immutable `InputFrame` for one simulation tick and advances edge state.
+pub fn InputState.snapshot(mut s: InputState) -> InputFrame {
+    let cur = s.buttons_down
+    let prev = s.buttons_prev
+    let mx: f32 = 0.0
+    if (cur & BTN_RIGHT) != 0 { mx += 1.0 }
+    if (cur & BTN_LEFT) != 0 { mx -= 1.0 }
+    let my: f32 = 0.0
+    if (cur & BTN_FORWARD) != 0 { my += 1.0 }
+    if (cur & BTN_BACK) != 0 { my -= 1.0 }
+
+    let key_yaw: f32 = 0.0
+    if (cur & BTN_LOOK_LEFT) != 0 { key_yaw += 0.04 }
+    if (cur & BTN_LOOK_RIGHT) != 0 { key_yaw -= 0.04 }
+
+    let frame = InputFrame {
+        move_x: mx,
+        move_y: my,
+        look_yaw_delta: s.pending_yaw + key_yaw,
+        look_pitch_delta: s.pending_pitch,
+        jump_pressed: (cur & BTN_JUMP) != 0 && (prev & BTN_JUMP) == 0,
+        jump_held: (cur & BTN_JUMP) != 0,
+        reset_pressed: (cur & BTN_RESET) != 0 && (prev & BTN_RESET) == 0,
+        toggle_camera_pressed: (cur & BTN_CAMERA_TOGGLE) != 0 && (prev & BTN_CAMERA_TOGGLE) == 0,
+        quit_pressed: (cur & BTN_QUIT) != 0 && (prev & BTN_QUIT) == 0,
+        buttons_down: cur,
+        buttons_prev: prev,
+    }
+    s.buttons_prev = cur
+    s.pending_yaw = 0.0
+    s.pending_pitch = 0.0
+    frame
+}
+
+/// Deterministic recorded sequence of `InputFrame` snapshots for replay testing.
+pub struct InputTape {
+    pub frames: Vec<InputFrame>
+}
+
+/// Creates an empty `InputTape`.
+pub fn InputTape.new() -> InputTape {
+    InputTape { frames: [] }
+}
+
+/// Appends one frame snapshot to the tape.
+pub fn InputTape.record(mut t: InputTape, frame: InputFrame) {
+    t.frames.push(frame)
+}
+
+/// Returns the frame at `tick`, or `InputFrame.empty()` past the end of the tape.
+pub fn InputTape.at(t: InputTape, tick: u64) -> InputFrame {
+    let .Some(fv) = t.frames.get_view(tick) else { return InputFrame.empty() }
+    InputFrame {
+        move_x: fv.move_x,
+        move_y: fv.move_y,
+        look_yaw_delta: fv.look_yaw_delta,
+        look_pitch_delta: fv.look_pitch_delta,
+        jump_pressed: fv.jump_pressed,
+        jump_held: fv.jump_held,
+        reset_pressed: fv.reset_pressed,
+        toggle_camera_pressed: fv.toggle_camera_pressed,
+        quit_pressed: fv.quit_pressed,
+        buttons_down: fv.buttons_down,
+        buttons_prev: fv.buttons_prev,
+    }
+}

@@ -1,0 +1,96 @@
+namespace platform
+
+priv fn build_win_root() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("C")
+    b.push_byte(58u8)
+    b.push_byte(92u8)
+    b.push_str("game")
+    b.push_byte(92u8)
+    b.push_str("assets")
+    b.into_str() catch { std.Malformed { .. } => "bad" }
+}
+
+priv fn build_win_expected() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("C")
+    b.push_byte(58u8)
+    b.push_byte(92u8)
+    b.push_str("game")
+    b.push_byte(92u8)
+    b.push_str("assets")
+    b.push_byte(92u8)
+    b.push_str("levels")
+    b.push_byte(92u8)
+    b.push_str("course.txt")
+    b.into_str() catch { std.Malformed { .. } => "bad" }
+}
+
+priv fn build_bad_key() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("levels")
+    b.push_byte(92u8)
+    b.push_str("course.txt")
+    b.into_str() catch { std.Malformed { .. } => "bad" }
+}
+
+test "platform smoke" {
+    assert name() == "platform"
+    assert core.name() == "core"
+}
+
+test "platform resolves canonical asset keys for windows and posix" {
+    let win_resolved = resolve_asset_path_for(build_win_root(), "levels/course.txt", true)?
+    assert win_resolved == build_win_expected()
+
+    let posix_resolved = resolve_asset_path_for("/opt/game/assets/", "levels/course.txt", false)?
+    assert posix_resolved == "/opt/game/assets/levels/course.txt"
+
+    let rejected_traversal = try {
+        let _ = resolve_asset_path_for("/opt/game/assets", "../secret.txt", false)?
+        false
+    } catch {
+        PlatformError.InvalidAssetPath { .. } => true
+        PlatformError.InvalidAssetRoot { .. } | PlatformError.WindowInitFailed { .. } | PlatformError.ClockError { .. } | PlatformError.IoError { .. } => false
+    }
+    assert rejected_traversal
+
+    let rejected_bs = try {
+        let _ = resolve_asset_path_for("/opt/game/assets", build_bad_key(), true)?
+        false
+    } catch {
+        PlatformError.InvalidAssetPath { .. } => true
+        PlatformError.InvalidAssetRoot { .. } | PlatformError.WindowInitFailed { .. } | PlatformError.ClockError { .. } | PlatformError.IoError { .. } => false
+    }
+    assert rejected_bs
+}
+
+test "platform win event pump translates window and input events" {
+    let cfg = WindowConfig.default()
+    let pump = platform.win.WinEventPump.new(cfg)
+    pump.push_event(WindowEvent.Resized { width: 800, height: 600 })
+    pump.push_event(WindowEvent.KeyEvent { key: .W, down: true })
+    pump.push_event(WindowEvent.KeyEvent { key: .Space, down: true })
+    pump.push_event(WindowEvent.MouseMove { dx: 0.1, dy: -0.05 })
+    let f1 = pump.snapshot_input()
+    assert pump.window.width == 800 && pump.window.height == 600
+    assert f1.move_y == 1.0 && f1.jump_pressed
+    assert f1.look_yaw_delta == 0.1 && f1.look_pitch_delta == -0.05
+
+    pump.push_event(WindowEvent.FocusChanged { focused: false })
+    let f2 = pump.snapshot_input()
+    assert !pump.window.focused && !f2.jump_held && f2.move_y == 0.0
+
+    pump.push_event(WindowEvent.CloseRequested)
+    assert pump.window.close_requested
+}
+
+test "platform win clock reads deterministically under Clock.Test" {
+    provide { std.sys.Clock.Test } {
+        let t0 = platform.win.monotonic_now_ns()
+        std.sys.Clock.Test.advance(std.time.nanos(25_000_000))
+        let (t1, dt) = platform.win.sample_delta(t0)
+        assert t1 == t0 + 25_000_000
+        assert dt > 0.024 && dt < 0.026
+    }
+}

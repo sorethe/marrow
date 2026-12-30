@@ -1,0 +1,114 @@
+namespace ecs
+
+/// Ownership-friendly ECS world holding contiguous typed component pools.
+pub struct World {
+    pub entities: EntityAllocator
+    pub transforms: Pool<math.Transform3D>
+    pub prev_transforms: Pool<PrevTransform3D>
+    pub velocities: Pool<Velocity>
+    pub rigid_bodies: Pool<RigidBody>
+    pub colliders: Pool<Collider>
+    pub renderables: Pool<Renderable>
+    pub cameras: Pool<CameraComp>
+    pub players: Pool<PlayerController>
+    pub grounded: Pool<Grounded>
+    pub names: Pool<NameTag>
+    pub tick_count: u64
+}
+
+pub fn World.new() -> World {
+    World {
+        entities: EntityAllocator.new(),
+        transforms: Pool.new(),
+        prev_transforms: Pool.new(),
+        velocities: Pool.new(),
+        rigid_bodies: Pool.new(),
+        colliders: Pool.new(),
+        renderables: Pool.new(),
+        cameras: Pool.new(),
+        players: Pool.new(),
+        grounded: Pool.new(),
+        names: Pool.new(),
+        tick_count: 0,
+    }
+}
+
+pub fn World.spawn(mut w: World) -> EntityId {
+    w.entities.spawn()
+}
+
+pub fn World.is_alive(w: World, id: EntityId) -> bool {
+    w.entities.is_alive(id)
+}
+
+pub fn World.despawn(mut w: World, id: EntityId) -> bool {
+    if !w.entities.despawn(id) { return false }
+    let _ = w.transforms.remove(id)
+    let _ = w.prev_transforms.remove(id)
+    let _ = w.velocities.remove(id)
+    let _ = w.rigid_bodies.remove(id)
+    let _ = w.colliders.remove(id)
+    let _ = w.renderables.remove(id)
+    let _ = w.cameras.remove(id)
+    let _ = w.players.remove(id)
+    let _ = w.grounded.remove(id)
+    let _ = w.names.remove(id)
+    true
+}
+
+/// Returns live entity IDs in deterministic ascending slot order.
+pub fn World.alive_sorted(w: World) -> Vec<EntityId> {
+    w.entities.alive_sorted()
+}
+
+/// Computes a deterministic checksum over simulation state in sorted entity order.
+pub fn World.hash_state(w: World) -> u64 {
+    let h = core.det.StateHash.new()
+    h.push_u64(w.tick_count)
+    let ids = w.entities.alive_sorted()
+    h.push_u64(ids.len())
+    for id in ids {
+        h.push_u32(id.index)
+        h.push_u32(id.generation)
+        if w.transforms.get_view(id) is .Some(tr) {
+            h.push_bool(true)
+            h.push_f32(tr.position.x)
+            h.push_f32(tr.position.y)
+            h.push_f32(tr.position.z)
+            h.push_f32(tr.rotation.x)
+            h.push_f32(tr.rotation.y)
+            h.push_f32(tr.rotation.z)
+            h.push_f32(tr.rotation.w)
+            h.push_f32(tr.scale.x)
+            h.push_f32(tr.scale.y)
+            h.push_f32(tr.scale.z)
+        } else {
+            h.push_bool(false)
+        }
+        if w.velocities.get_view(id) is .Some(v) {
+            h.push_bool(true)
+            h.push_f32(v.linear.x)
+            h.push_f32(v.linear.y)
+            h.push_f32(v.linear.z)
+        } else {
+            h.push_bool(false)
+        }
+        if w.grounded.get_view(id) is .Some(g) {
+            h.push_bool(true)
+            h.push_bool(g.on_ground)
+            h.push_f32(g.coyote_timer)
+            h.push_f32(g.jump_buffer_timer)
+        } else {
+            h.push_bool(false)
+        }
+        if w.cameras.get_view(id) is .Some(c) {
+            h.push_bool(true)
+            h.push_f32(c.yaw)
+            h.push_f32(c.pitch)
+            h.push_bool(c.third_person)
+        } else {
+            h.push_bool(false)
+        }
+    }
+    h.finish()
+}

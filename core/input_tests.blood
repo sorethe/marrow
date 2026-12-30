@@ -1,0 +1,38 @@
+namespace core.input
+
+test "input state edge triggers and look delta reset" {
+    let st = InputState.new()
+    st.set_key(.W, true)
+    st.set_key(.Space, true)
+    st.add_look(0.25, -0.1)
+
+    let f1 = st.snapshot()
+    assert f1.move_y == 1.0 && f1.move_x == 0.0
+    assert f1.jump_pressed && f1.jump_held
+    assert f1.just_pressed(BTN_JUMP)
+    assert !f1.just_released(BTN_JUMP)
+    assert f1.look_yaw_delta == 0.25 && f1.look_pitch_delta == -0.1
+
+    let f2 = st.snapshot()
+    assert f2.move_y == 1.0
+    assert !f2.jump_pressed && f2.jump_held
+    assert f2.look_yaw_delta == 0.0 && f2.look_pitch_delta == 0.0
+
+    st.set_key(.Space, false)
+    let f3 = st.snapshot()
+    assert !f3.jump_held && f3.just_released(BTN_JUMP)
+}
+
+test "input tape record and replay" {
+    let st = InputState.new()
+    let tape = InputTape.new()
+    st.set_key(.D, true)
+    tape.record(st.snapshot())
+    st.set_key(.Space, true)
+    tape.record(st.snapshot())
+
+    assert tape.frames.len() == 2
+    assert tape.at(0).move_x == 1.0 && !tape.at(0).jump_pressed
+    assert tape.at(1).move_x == 1.0 && tape.at(1).jump_pressed
+    assert tape.at(5) == InputFrame.empty()
+}

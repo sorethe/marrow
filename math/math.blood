@@ -1,0 +1,10 @@
+namespace math
+
+/// Returns the math subsystem identifier.
+pub fn name() -> str {
+    "math"
+}
+
+test "math smoke" {
+    assert name() == "math"
+}

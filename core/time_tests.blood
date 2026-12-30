@@ -1,0 +1,76 @@
+namespace core.time
+
+priv fn approx_eq_f32(a: f32, b: f32, eps: f32) -> bool {
+    let d = a - b
+    let ad = if d < 0.0 { -d } else { d }
+    ad <= eps
+}
+
+test "fixed clock accumulates sub-step frames and reports alpha" {
+    let clk = FixedClock.from_hz(60)
+    let r1 = clk.advance(1.0 / 120.0)
+    assert r1.steps == 0
+    assert approx_eq_f32(r1.alpha, 0.5, 0.001)
+    assert clk.total_steps == 0
+
+    let r2 = clk.advance(1.0 / 120.0)
+    assert r2.steps == 1
+    assert r2.alpha >= 0.0 && r2.alpha <= 1.0
+    assert clk.total_steps == 1
+}
+
+test "fixed clock clamps negative, NaN, inf, and spiral-of-death dt" {
+    let clk = FixedClock.new(1.0 / 60.0, 0.1)
+    let r_neg = clk.advance(-5.0)
+    assert r_neg.steps == 0 && r_neg.alpha == 0.0
+
+    let r_nan = clk.advance(std.f32.NAN)
+    assert r_nan.steps == 0 && r_nan.alpha == 0.0
+
+    let r_inf = clk.advance(std.f32.INFINITY)
+    assert r_inf.steps == 0 && r_inf.alpha == 0.0
+
+    let r_huge = clk.advance(10.0)
+    assert r_huge.steps <= 6
+    assert r_huge.alpha >= 0.0 && r_huge.alpha <= 1.0
+}
+
+test "fixed clock integrates with std.sys.Clock.Fixed and Clock.Test" {
+    provide { std.sys.Clock.Fixed } {
+        let (t1, dt1) = sample_clock_dt(0)
+        assert t1 == 0
+        assert dt1 == 0.0
+    }
+    provide { std.sys.Clock.Test } {
+        let clk = FixedClock.from_hz(60)
+        let t0 = std.sys.Clock.now()
+        std.sys.Clock.Test.advance(std.time.nanos(50_000_000))
+        let (_, dt) = sample_clock_dt(t0)
+        assert approx_eq_f32(dt, 0.05, 0.0001)
+        let res = clk.advance(dt)
+        assert res.steps == 3 || res.steps == 2
+        assert res.alpha >= 0.0 && res.alpha <= 1.0
+    }
+}
+
+test "fixed clock property: erratic dt sequences stay bounded and finite" (seed: u64, mut t: std.Tape) {
+    let clk = FixedClock.from_hz(60)
+    let n = t.uint_span(1, 64)
+    let clamped_in: f64 = 0.0
+    for _ in 0..n {
+        let ms = t.uint_span(0, 500)
+        let dt = ms.to_f32() / 1000.0
+        let eff = if dt > clk.max_frame_dt { clk.max_frame_dt } else { dt }
+        clamped_in += eff.to_f64()
+        let res = clk.advance(dt)
+        assert res.steps <= clk.max_steps
+        assert std.f32.is_finite(res.alpha)
+        assert res.alpha >= 0.0 && res.alpha <= 1.0
+        assert std.f32.is_finite(clk.accumulator)
+        assert clk.accumulator >= 0.0
+    }
+    let total_out = clk.sim_time + clk.accumulator.to_f64()
+    let diff = total_out - clamped_in
+    let adiff = if diff < 0.0 { -diff } else { diff }
+    assert adiff < 0.01
+}

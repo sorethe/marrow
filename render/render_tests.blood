@@ -1,0 +1,108 @@
+namespace render
+
+priv fn approx(a: f32, b: f32, eps: f32) -> bool {
+    std.f32.abs(a - b) <= eps
+}
+
+test "render smoke" {
+    assert name() == "render"
+    assert core.name() == "core"
+    assert math.name() == "math"
+}
+
+test "procedural cube, quad, and sphere meshes have valid indices and unit normals" {
+    let cube = unit_cube()
+    assert cube.vertices.len() == 24
+    assert cube.indices.len() == 36
+    for idx in cube.indices {
+        assert idx.to_u64() < cube.vertices.len()
+    }
+    for v in cube.vertices {
+        assert approx(v.normal.length(), 1.0, 1e-4)
+        assert v.uv.x >= 0.0 && v.uv.x <= 1.0
+        assert v.uv.y >= 0.0 && v.uv.y <= 1.0
+    }
+
+    let quad = unit_quad()
+    assert quad.vertices.len() == 4
+    assert quad.indices.len() == 6
+
+    let sph = uv_sphere(8, 12)
+    assert sph.vertices.len() == 9 * 13
+    assert sph.indices.len() == 8 * 12 * 6
+    for idx in sph.indices {
+        assert idx.to_u64() < sph.vertices.len()
+    }
+    for v in sph.vertices {
+        assert approx(v.normal.length(), 1.0, 1e-4)
+        assert approx(v.pos.length(), 0.5, 1e-4)
+    }
+}
+
+test "draw queue sorts quads back-to-front by z_layer with stable tie-break" {
+    let q = DrawQueue.new()
+    q.push_mesh(MeshCmd { transform: math.MAT4_IDENTITY, mesh: .Cube, color: math.VEC4_ONE, material_id: 0, texture_id: 0 })
+    q.push_quad(math.TRANSFORM_IDENTITY, math.VEC2_ONE, 0.8, math.VEC2_ZERO, math.VEC2_ONE, math.Vec4.new(1.0, 0.0, 0.0, 1.0), 0)
+    q.push_quad(math.TRANSFORM_IDENTITY, math.VEC2_ONE, 0.2, math.VEC2_ZERO, math.VEC2_ONE, math.Vec4.new(0.0, 1.0, 0.0, 1.0), 0)
+    q.push_quad(math.TRANSFORM_IDENTITY, math.VEC2_ONE, 0.2, math.VEC2_ZERO, math.VEC2_ONE, math.Vec4.new(0.0, 0.0, 1.0, 1.0), 1)
+    q.push_quad(math.TRANSFORM_IDENTITY, math.VEC2_ONE, 0.5, math.VEC2_ZERO, math.VEC2_ONE, math.VEC4_ONE, 0)
+
+    let cam3d = math.Camera.new(
+        math.Transform3D.from_position(math.Vec3.new(0.0, 1.0, 4.0)),
+        math.Projection.Perspective { fov_y_rad: std.f32.HALF_PI * 0.8, aspect: 16.0 / 9.0, near: 0.1, far: 100.0 },
+    )
+    let cam2d = math.Camera.new(
+        math.TRANSFORM_IDENTITY,
+        math.Projection.Orthographic { left: 0.0, right: 1280.0, bottom: 720.0, top: 0.0, near: 0.0, far: 1.0 },
+    )
+    let frame = q.finalize(cam3d, cam2d, math.Vec4.new(0.1, 0.12, 0.16, 1.0))
+
+    assert !frame.camera_3d.is_ortho
+    assert frame.camera_2d.is_ortho
+    assert frame.quads.len() == 4
+    assert approx(frame.quads[0].z_layer, 0.2, 1e-6) && frame.quads[0].order == 1
+    assert approx(frame.quads[1].z_layer, 0.2, 1e-6) && frame.quads[1].order == 2
+    assert approx(frame.quads[2].z_layer, 0.5, 1e-6)
+    assert approx(frame.quads[3].z_layer, 0.8, 1e-6)
+}
+
+test "transform interpolation and recording renderer verification" {
+    let a = math.Transform3D.from_position(math.Vec3.new(0.0, 0.0, 0.0))
+    let b = math.Transform3D.from_position(math.Vec3.new(10.0, 4.0, -2.0))
+    let mid = interpolate_transform(a, b, 0.5)
+    assert mid.position.approx_eq(math.Vec3.new(5.0, 2.0, -1.0), 1e-4)
+    assert interpolate_transform(a, b, -2.0).position.approx_eq(a.position, 1e-4)
+    assert interpolate_transform(a, b, 5.0).position.approx_eq(b.position, 1e-4)
+
+    let q = DrawQueue.new()
+    q.push_mesh(MeshCmd { transform: mid.to_matrix(), mesh: .Cube, color: math.VEC4_ONE, material_id: 0, texture_id: 0 })
+    q.push_mesh(MeshCmd { transform: math.MAT4_IDENTITY, mesh: .Sphere, color: math.VEC4_ONE, material_id: 1, texture_id: 0 })
+    q.push_quad(math.TRANSFORM_IDENTITY, math.Vec2.new(16.0, 16.0), 0.9, math.VEC2_ZERO, math.VEC2_ONE, math.VEC4_ONE, 0)
+    q.push_quad(math.TRANSFORM_IDENTITY, math.Vec2.new(32.0, 32.0), 0.1, math.VEC2_ZERO, math.VEC2_ONE, math.VEC4_ONE, 0)
+    q.push_line(LineCmd { start: math.VEC3_ZERO, end: math.VEC3_Y, color: math.VEC4_ONE })
+
+    let cam3d = math.Camera.new(
+        math.Transform3D.from_position(math.Vec3.new(0.0, 2.0, 5.0)),
+        math.Projection.Perspective { fov_y_rad: std.f32.HALF_PI, aspect: 16.0 / 9.0, near: 0.1, far: 100.0 },
+    )
+    let cam2d = math.Camera.new(
+        math.TRANSFORM_IDENTITY,
+        math.Projection.Orthographic { left: 0.0, right: 640.0, bottom: 400.0, top: 0.0, near: 0.0, far: 1.0 },
+    )
+    let frame = q.finalize(cam3d, cam2d, math.Vec4.new(0.08, 0.09, 0.12, 1.0))
+
+    provide { RecordingRenderer } {
+        Renderer.init(640, 400)?
+        Renderer.submit_frame(frame)?
+        let st = RenderRecordControl.stats()
+        assert st.frames_submitted == 1
+        assert st.last_width == 640 && st.last_height == 400
+        assert st.last_mesh_count == 2
+        assert st.last_quad_count == 2
+        assert st.last_line_count == 1
+        assert !st.last_cam3d_ortho && st.last_cam2d_ortho
+        assert approx(st.last_quad_layers[0], 0.1, 1e-6)
+        assert approx(st.last_quad_layers[1], 0.9, 1e-6)
+        Renderer.shutdown()
+    }
+}

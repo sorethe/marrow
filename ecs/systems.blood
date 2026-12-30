@@ -1,0 +1,128 @@
+namespace ecs
+
+pub const DEFAULT_GRAVITY_Y: f32 = -18.0
+pub const MAX_PITCH_RAD: f32 = 1.4
+
+/// Snapshots current `Transform3D` into `PrevTransform3D` before a fixed simulation step.
+pub fn sys_snapshot_prev_transforms(mut w: World) {
+    let ids = w.alive_sorted()
+    for id in ids {
+        if w.transforms.get_view(id) is .Some(tr) {
+            let cur = math.Transform3D.new(tr.position, tr.rotation, tr.scale)
+            w.prev_transforms.set(id, PrevTransform3D { value: cur })
+        }
+    }
+}
+
+/// Applies player movement, look deltas, jump buffering, and camera toggle deterministically.
+pub fn sys_apply_player_input(mut w: World, frame: core.input.InputFrame, dt: f32) {
+    let ids = w.alive_sorted()
+    for id in ids {
+        let .Some(pc_v) = w.players.get_view(id) else { continue }
+        let move_speed = pc_v.move_speed
+        let jump_speed = pc_v.jump_speed
+        let look_sens = pc_v.look_sensitivity
+        let coyote_max = pc_v.coyote_time
+        let buf_max = pc_v.jump_buffer
+
+        let yaw: f32 = 0.0
+        if w.cameras.dense_index(id) is .Some(ci) {
+            let cam = w.cameras.data[ci]
+            let new_yaw = cam.yaw + frame.look_yaw_delta * look_sens
+            let new_pitch = std.f32.clamp(cam.pitch + frame.look_pitch_delta * look_sens, -MAX_PITCH_RAD, MAX_PITCH_RAD)
+            let new_tp = if frame.toggle_camera_pressed { !cam.third_person } else { cam.third_person }
+            w.cameras.data[ci] = CameraComp {
+                projection: cam.projection,
+                yaw: new_yaw,
+                pitch: new_pitch,
+                third_person: new_tp,
+                follow_distance: cam.follow_distance,
+                active: cam.active,
+            }
+            yaw = new_yaw
+            if w.transforms.dense_index(id) is .Some(ti) {
+                let tr = w.transforms.data[ti]
+                w.transforms.data[ti] = Transform3D_with_rot(tr, math.Quat.from_rotation_y(yaw))
+            }
+        }
+
+        let (sy, cy) = std.f32.sin_cos(yaw)
+        let fwd = math.Vec3.new(-sy, 0.0, -cy)
+        let right = math.Vec3.new(cy, 0.0, -sy)
+        let wish = fwd.scale(frame.move_y).add(right.scale(frame.move_x))
+        let wish_len = wish.length()
+        let move_dir = if wish_len > 1.0 { wish.scale(1.0 / wish_len) } else { wish }
+
+        let can_jump = false
+        if w.grounded.dense_index(id) is .Some(gi) {
+            let g = w.grounded.data[gi]
+            let coyote = if g.on_ground { coyote_max } else { std.f32.max(0.0, g.coyote_timer - dt) }
+            let buf = if frame.jump_pressed { buf_max } else { std.f32.max(0.0, g.jump_buffer_timer - dt) }
+            if buf > 0.0 && coyote > 0.0 {
+                can_jump = true
+                coyote = 0.0
+                buf = 0.0
+            }
+            w.grounded.data[gi] = Grounded {
+                on_ground: if can_jump { false } else { g.on_ground },
+                coyote_timer: coyote,
+                jump_buffer_timer: buf,
+            }
+        } else if frame.jump_pressed {
+            can_jump = true
+        }
+
+        if w.velocities.dense_index(id) is .Some(vi) {
+            let cur_vy = w.velocities.data[vi].linear.y
+            let next_vy = if can_jump { jump_speed } else { cur_vy }
+            w.velocities.data[vi] = Velocity {
+                linear: math.Vec3.new(move_dir.x * move_speed, next_vy, move_dir.z * move_speed),
+            }
+        }
+    }
+}
+
+priv fn Transform3D_with_rot(tr: math.Transform3D, rot: math.Quat) -> math.Transform3D {
+    math.Transform3D.new(tr.position, rot, tr.scale)
+}
+
+/// Integrates gravity and velocities in deterministic ascending entity slot order.
+pub fn sys_integrate_kinematics(mut w: World, dt: f32) {
+    let ids = w.alive_sorted()
+    for id in ids {
+        let .Some(ti) = w.transforms.dense_index(id) else { continue }
+        let .Some(vi) = w.velocities.dense_index(id) else { continue }
+        let is_static = false
+        let use_gravity = false
+        let plane_2d = false
+        if w.rigid_bodies.get_view(id) is .Some(rb) {
+            is_static = rb.is_static
+            use_gravity = rb.use_gravity
+            plane_2d = rb.plane_2d
+        }
+        if is_static { continue }
+
+        let vel = w.velocities.data[vi].linear
+        let next_vy = if use_gravity { vel.y + DEFAULT_GRAVITY_Y * dt } else { vel.y }
+        let next_vz = if plane_2d { 0.0 } else { vel.z }
+        let next_vel = math.Vec3.new(vel.x, next_vy, next_vz)
+        w.velocities.data[vi] = Velocity { linear: next_vel }
+
+        let tr = w.transforms.data[ti]
+        let next_pos = tr.position.add(next_vel.scale(dt))
+        let clamped_pos = if plane_2d {
+            math.Vec3.new(next_pos.x, next_pos.y, tr.position.z)
+        } else {
+            next_pos
+        }
+        w.transforms.data[ti] = math.Transform3D.new(clamped_pos, tr.rotation, tr.scale)
+    }
+}
+
+/// Runs one fixed-order headless ECS simulation step.
+pub fn sys_step_world(mut w: World, frame: core.input.InputFrame, dt: f32) {
+    sys_snapshot_prev_transforms(mut w)
+    sys_apply_player_input(mut w, frame, dt)
+    sys_integrate_kinematics(mut w, dt)
+    w.tick_count += 1
+}

@@ -1,0 +1,96 @@
+namespace demo
+
+/// Returns a short readiness summary for the engine workspace.
+pub fn summary() -> str {
+    "${core.name()}+${math.name()}+${ecs.name()}+${physics.name()}+${platform.name()}+${render.name()}"
+}
+
+priv fn build_smoke_frame(width: u32, height: u32) -> render.RenderFrame {
+    let aspect = width.to_f32() / height.to_f32()
+    let cam3d = math.Camera.new(
+        math.Transform3D.from_position(math.Vec3.new(0.0, 2.0, 5.0)),
+        math.Projection.Perspective { fov_y_rad: std.f32.HALF_PI * 0.8, aspect, near: 0.1, far: 100.0 },
+    )
+    let cam2d = math.Camera.new(
+        math.TRANSFORM_IDENTITY,
+        math.Projection.Orthographic {
+            left: 0.0,
+            right: width.to_f32(),
+            bottom: height.to_f32(),
+            top: 0.0,
+            near: 0.0,
+            far: 1.0,
+        },
+    )
+    let q = render.DrawQueue.new()
+    q.push_mesh(render.MeshCmd {
+        transform: math.Transform3D.from_position(math.Vec3.new(-1.0, 0.5, 0.0)).to_matrix(),
+        mesh: .Cube,
+        color: math.Vec4.new(0.85, 0.45, 0.25, 1.0),
+        material_id: 0,
+        texture_id: 0,
+    })
+    q.push_mesh(render.MeshCmd {
+        transform: math.Transform3D.from_position(math.Vec3.new(1.0, 0.5, 0.0)).to_matrix(),
+        mesh: .Sphere,
+        color: math.Vec4.new(0.25, 0.65, 0.90, 1.0),
+        material_id: 1,
+        texture_id: 0,
+    })
+    q.push_quad(
+        math.Transform3D.to_2d_layer(math.Vec2.new(width.to_f32() * 0.5, height.to_f32() * 0.5), 0.5, 0.0, math.VEC2_ONE),
+        math.Vec2.new(12.0, 12.0),
+        0.5,
+        math.VEC2_ZERO,
+        math.VEC2_ONE,
+        math.Vec4.new(1.0, 1.0, 1.0, 0.9),
+        0,
+    )
+    q.finalize(cam3d, cam2d, math.Vec4.new(0.08, 0.10, 0.14, 1.0))
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock } {
+    provide { render.RecordingRenderer } {
+        try {
+            let cfg = platform.WindowConfig.default()
+            let t0 = platform.win.monotonic_now_ns()
+            let _ = render.Renderer.init(cfg.width, cfg.height)?
+            let frame = build_smoke_frame(cfg.width, cfg.height)
+            let _ = render.Renderer.submit_frame(frame)?
+            let st = render.RenderRecordControl.stats()
+            let (_, dt) = platform.win.sample_delta(t0)
+            render.Renderer.shutdown()
+            std.sys.Stdio.write_out("engine: ${summary()} frames=${st.frames_submitted} meshes=${st.last_mesh_count} quads=${st.last_quad_count} dt=${dt}\n")?
+            0u8
+        } catch {
+            render.RenderError.NotInitialized => {
+                std.sys.Stdio.eprintln("demo: renderer not initialized")
+                1u8
+            }
+            render.RenderError.SurfaceLost => {
+                std.sys.Stdio.eprintln("demo: renderer surface lost")
+                1u8
+            }
+            render.RenderError.InvalidMesh { detail } => {
+                std.sys.Stdio.eprintln("demo: invalid mesh: $detail")
+                1u8
+            }
+            render.RenderError.InvalidSize { width, height } => {
+                std.sys.Stdio.eprintln("demo: invalid size: ${width}x${height}")
+                1u8
+            }
+            render.RenderError.BackendError { detail } => {
+                std.sys.Stdio.eprintln("demo: backend error: $detail")
+                1u8
+            }
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("demo: stdio write failed")
+                1u8
+            }
+        }
+    }
+}
+
+test "demo smoke" {
+    assert summary() == "core+math+ecs+physics+platform+render"
+}

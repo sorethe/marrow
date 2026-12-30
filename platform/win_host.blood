@@ -1,0 +1,61 @@
+namespace platform.win
+
+/// Windows host monotonic clock helper backed by `std.sys.Clock`.
+pub fn monotonic_now_ns() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+/// Computes `(now_ns, delta_seconds)` from `prev_ns` through `std.sys.Clock`.
+pub fn sample_delta(prev_ns: u64) -> (u64, f32) needs { std.sys.Clock } {
+    core.time.sample_clock_dt(prev_ns)
+}
+
+/// Translates normalized `platform.WindowEvent`s into `core.input.InputState` and `WindowState`.
+/// Keeps OS event pump logic isolated under `platform.win` so `platform.linux` can drop in cleanly.
+@derive(Copy)
+pub struct WinEventPump {
+    pub window: platform.WindowState
+    pub input: core.input.InputState
+}
+
+pub fn WinEventPump.new(cfg: platform.WindowConfig) -> WinEventPump {
+    WinEventPump {
+        window: platform.WindowState.from_config(cfg),
+        input: core.input.InputState.new(),
+    }
+}
+
+/// Applies one host event to window and input accumulators.
+pub fn WinEventPump.push_event(mut p: WinEventPump, ev: platform.WindowEvent) {
+    match ev {
+        .CloseRequested => {
+            p.window.close_requested = true
+        }
+        .Resized { width, height } => {
+            p.window.width = if width > 0 { width } else { 1 }
+            p.window.height = if height > 0 { height } else { 1 }
+        }
+        .KeyEvent { key, down } => {
+            p.input.set_key(key, down)
+        }
+        .MouseMove { dx, dy } => {
+            p.input.add_look(dx, dy)
+        }
+        .FocusChanged { focused } => {
+            p.window.focused = focused
+            if !focused {
+                p.input.buttons_down = 0
+            }
+        }
+    }
+}
+
+/// Produces an immutable `core.input.InputFrame` snapshot for one fixed simulation tick.
+pub fn WinEventPump.snapshot_input(mut p: WinEventPump) -> core.input.InputFrame {
+    p.input.snapshot()
+}
+
+/// Returns true once the host reports this platform matches Windows.
+pub fn is_windows_host() -> bool {
+    std.os.target() is .Windows
+}

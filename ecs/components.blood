@@ -1,0 +1,94 @@
+namespace ecs
+
+/// Previous-tick transform stored for fixed-timestep render interpolation (`alpha`).
+@derive(Copy, Eq)
+pub struct PrevTransform3D {
+    pub value: math.Transform3D
+}
+
+/// Linear velocity in meters per second.
+@derive(Copy, Eq)
+pub struct Velocity {
+    pub linear: math.Vec3
+}
+
+/// Basic rigid body properties. `plane_2d` constrains integration to XY while preserving Z layer.
+@derive(Copy, Eq)
+pub struct RigidBody {
+    pub is_static: bool
+    pub use_gravity: bool
+    pub plane_2d: bool
+    pub mass: f32
+}
+
+pub fn RigidBody.dynamic(mass: f32) -> RigidBody {
+    RigidBody { is_static: false, use_gravity: true, plane_2d: false, mass }
+}
+
+pub fn RigidBody.static_body() -> RigidBody {
+    RigidBody { is_static: true, use_gravity: false, plane_2d: false, mass: 0.0 }
+}
+
+/// Collision shape component with layer mask and optional 2D XY-plane flag.
+@derive(Copy, Eq)
+pub enum Collider {
+    Box { half_extents: math.Vec3, layer_mask: u32, is_2d_plane: bool }
+    Sphere { radius: f32, layer_mask: u32, is_2d_plane: bool }
+}
+
+/// Renderable primitive component unifying 3D geometry and 2D layered sprites.
+@derive(Copy, Eq)
+pub enum Renderable {
+    Box3D { half_extents: math.Vec3, color: math.Vec4, material_id: u32 }
+    Sphere3D { radius: f32, color: math.Vec4, material_id: u32 }
+    Sprite2D { size: math.Vec2, z_layer: f32, color: math.Vec4, texture_id: u32 }
+}
+
+/// Camera component attached to an entity.
+@derive(Copy, Eq)
+pub struct CameraComp {
+    pub projection: math.Projection
+    pub yaw: f32
+    pub pitch: f32
+    pub third_person: bool
+    pub follow_distance: f32
+    pub active: bool
+}
+
+/// Character movement & jump parameters.
+@derive(Copy, Eq)
+pub struct PlayerController {
+    pub move_speed: f32
+    pub jump_speed: f32
+    pub look_sensitivity: f32
+    pub coyote_time: f32
+    pub jump_buffer: f32
+}
+
+pub fn PlayerController.default() -> PlayerController {
+    PlayerController {
+        move_speed: 6.0,
+        jump_speed: 7.5,
+        look_sensitivity: 1.0,
+        coyote_time: 0.12,
+        jump_buffer: 0.12,
+    }
+}
+
+/// Ground contact & jump forgiveness state.
+@derive(Copy, Eq)
+pub struct Grounded {
+    pub on_ground: bool
+    pub coyote_timer: f32
+    pub jump_buffer_timer: f32
+}
+
+pub fn Grounded.new() -> Grounded {
+    Grounded { on_ground: false, coyote_timer: 0.0, jump_buffer_timer: 0.0 }
+}
+
+/// Optional debug/label component for entities.
+@derive(Eq, Show)
+pub struct NameTag {
+    pub label: str
+}

@@ -1,0 +1,90 @@
+namespace core.assets
+
+priv fn is_invalid(raw: str) -> bool {
+    try {
+        let _ = AssetPath.parse(raw)?
+        false
+    } catch {
+        AssetError.InvalidPath { .. } => true
+        AssetError.Missing { .. } | AssetError.Malformed { .. } | AssetError.IoError { .. } => false
+    }
+}
+
+priv fn make_backslash_path() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("levels")
+    b.push_byte(92u8)
+    b.push_str("course.txt")
+    b.into_str() catch { std.Malformed { .. } => "bad" }
+}
+
+priv fn make_drive_path() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("C")
+    b.push_byte(58u8)
+    b.push_str("/levels/course.txt")
+    b.into_str() catch { std.Malformed { .. } => "bad" }
+}
+
+test "asset path validates canonical forward-slash keys" {
+    let ok = AssetPath.parse("levels/course.txt")?
+    assert ok.raw == "levels/course.txt"
+    assert ok.with_root("/assets") == "/assets/levels/course.txt"
+
+    assert is_invalid("")
+    assert is_invalid("/abs/path.txt")
+    assert is_invalid("../secret.txt")
+    assert is_invalid("levels/../secret.txt")
+    assert is_invalid("levels/./course.txt")
+    assert is_invalid("levels//course.txt")
+    assert is_invalid("levels/course.txt/")
+    assert is_invalid(make_backslash_path())
+    assert is_invalid(make_drive_path())
+}
+
+test "asset store loads text, bytes, handles errors, and guards stale handles via MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/assets/levels")?
+        std.sys.Fs.make_dir_all("/assets/bin")?
+        std.sys.Fs.write("/assets/levels/course.txt", b"floor 0 0 0")?
+        std.sys.Fs.write("/assets/bin/bad.txt", [0xffu8, 0xfeu8])?
+        std.sys.Fs.write("/assets/bin/raw.dat", [1u8, 2u8, 3u8, 4u8])?
+
+        let store = AssetStore.new("/assets")
+        let h_text = store.load_text("levels/course.txt")?
+        assert (store.get_text(h_text) ?? "") == "floor 0 0 0"
+        assert store.get_bytes(h_text) is .None
+
+        let h_bytes = store.load_bytes("bin/raw.dat")?
+        let .Some(bytes) = store.get_bytes(h_bytes) else { fail std.NotFound {} }
+        assert bytes.len() == 4 && bytes[3] == 4u8
+
+        let missing_ok = try {
+            let _ = store.load_text("levels/nope.txt")?
+            false
+        } catch {
+            AssetError.Missing { .. } => true
+            AssetError.InvalidPath { .. } | AssetError.Malformed { .. } | AssetError.IoError { .. } => false
+        }
+        assert missing_ok
+
+        let malformed_ok = try {
+            let _ = store.load_text("bin/bad.txt")?
+            false
+        } catch {
+            AssetError.Malformed { .. } => true
+            AssetError.InvalidPath { .. } | AssetError.Missing { .. } | AssetError.IoError { .. } => false
+        }
+        assert malformed_ok
+
+        assert store.unload(h_text)
+        assert !store.unload(h_text)
+        assert store.get_text(h_text) is .None
+
+        let h_reused = store.load_text("levels/course.txt")?
+        assert h_reused.index == h_text.index
+        assert h_reused.generation > h_text.generation
+        assert store.get_text(h_text) is .None
+        assert (store.get_text(h_reused) ?? "") == "floor 0 0 0"
+    }
+}

@@ -1,0 +1,111 @@
+namespace render
+
+/// Interleaved 3D vertex with position, unit normal, and UV coordinates.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Vertex3D {
+    pub pos: math.Vec3
+    pub normal: math.Vec3
+    pub uv: math.Vec2
+}
+
+/// Indexed triangle mesh data generated in pure Blood.
+pub struct MeshData {
+    pub vertices: Vec<Vertex3D>
+    pub indices: Vec<u32>
+}
+
+priv fn push_face(
+    mut verts: Vec<Vertex3D>,
+    mut idxs: Vec<u32>,
+    p0: math.Vec3,
+    p1: math.Vec3,
+    p2: math.Vec3,
+    p3: math.Vec3,
+    n: math.Vec3,
+) {
+    let base = verts.len().to_u32()
+    verts.push(Vertex3D { pos: p0, normal: n, uv: math.Vec2.new(0.0, 0.0) })
+    verts.push(Vertex3D { pos: p1, normal: n, uv: math.Vec2.new(1.0, 0.0) })
+    verts.push(Vertex3D { pos: p2, normal: n, uv: math.Vec2.new(1.0, 1.0) })
+    verts.push(Vertex3D { pos: p3, normal: n, uv: math.Vec2.new(0.0, 1.0) })
+    idxs.push(base)
+    idxs.push(base + 1)
+    idxs.push(base + 2)
+    idxs.push(base)
+    idxs.push(base + 2)
+    idxs.push(base + 3)
+}
+
+/// Generates a unit cube centered at origin with side length `1.0`, outward normals, and CCW winding.
+pub fn unit_cube() -> MeshData {
+    let v: Vec<Vertex3D> = []
+    let i: Vec<u32> = []
+    let h: f32 = 0.5
+    // +Z front
+    push_face(mut v, mut i, math.Vec3.new(-h, -h, h), math.Vec3.new(h, -h, h), math.Vec3.new(h, h, h), math.Vec3.new(-h, h, h), math.VEC3_Z)
+    // -Z back
+    push_face(mut v, mut i, math.Vec3.new(h, -h, -h), math.Vec3.new(-h, -h, -h), math.Vec3.new(-h, h, -h), math.Vec3.new(h, h, -h), math.VEC3_NEG_Z)
+    // +X right
+    push_face(mut v, mut i, math.Vec3.new(h, -h, h), math.Vec3.new(h, -h, -h), math.Vec3.new(h, h, -h), math.Vec3.new(h, h, h), math.VEC3_X)
+    // -X left
+    push_face(mut v, mut i, math.Vec3.new(-h, -h, -h), math.Vec3.new(-h, -h, h), math.Vec3.new(-h, h, h), math.Vec3.new(-h, h, -h), math.Vec3.new(-1.0, 0.0, 0.0))
+    // +Y top
+    push_face(mut v, mut i, math.Vec3.new(-h, h, h), math.Vec3.new(h, h, h), math.Vec3.new(h, h, -h), math.Vec3.new(-h, h, -h), math.VEC3_Y)
+    // -Y bottom
+    push_face(mut v, mut i, math.Vec3.new(-h, -h, -h), math.Vec3.new(h, -h, -h), math.Vec3.new(h, -h, h), math.Vec3.new(-h, -h, h), math.Vec3.new(0.0, -1.0, 0.0))
+    MeshData { vertices: v, indices: i }
+}
+
+/// Generates a unit quad on the XY plane facing `+Z` centered at origin.
+pub fn unit_quad() -> MeshData {
+    let v: Vec<Vertex3D> = []
+    let i: Vec<u32> = []
+    let h: f32 = 0.5
+    push_face(mut v, mut i, math.Vec3.new(-h, -h, 0.0), math.Vec3.new(h, -h, 0.0), math.Vec3.new(h, h, 0.0), math.Vec3.new(-h, h, 0.0), math.VEC3_Z)
+    MeshData { vertices: v, indices: i }
+}
+
+/// Generates a unit-diameter UV sphere (radius `0.5`) centered at origin with outward normals and CCW winding.
+pub fn uv_sphere(stacks: u32, slices: u32) -> MeshData {
+    let st = if stacks < 2 { 2u32 } else { stacks }
+    let sl = if slices < 3 { 3u32 } else { slices }
+    let radius: f32 = 0.5
+    let v: Vec<Vertex3D> = []
+    let i: Vec<u32> = []
+
+    for r in 0..=st {
+        let vf = r.to_f32() / st.to_f32()
+        let phi = vf * std.f32.PI
+        let (sin_p, cos_p) = std.f32.sin_cos(phi)
+        for s in 0..=sl {
+            let uf = s.to_f32() / sl.to_f32()
+            let theta = uf * std.f32.TAU
+            let (sin_t, cos_t) = std.f32.sin_cos(theta)
+            let nx = sin_p * cos_t
+            let ny = cos_p
+            let nz = sin_p * sin_t
+            let n = math.Vec3.new(nx, ny, nz).normalize_or_zero()
+            v.push(Vertex3D {
+                pos: n.scale(radius),
+                normal: n,
+                uv: math.Vec2.new(uf, vf),
+            })
+        }
+    }
+
+    let stride = sl + 1
+    for r in 0..st {
+        for s in 0..sl {
+            let a = r * stride + s
+            let b = a + stride
+            i.push(a)
+            i.push(a + 1)
+            i.push(b)
+            i.push(a + 1)
+            i.push(b + 1)
+            i.push(b)
+        }
+    }
+    MeshData { vertices: v, indices: i }
+}

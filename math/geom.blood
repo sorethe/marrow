@@ -1,0 +1,122 @@
+namespace math
+
+/// Parametric 3D ray `origin + dir * t` (`t >= 0.0`).
+@derive(Copy, Eq)
+pub struct Ray {
+    pub origin: Vec3
+    pub dir: Vec3
+}
+
+pub fn Ray.new(origin: Vec3, dir: Vec3) -> Ray {
+    Ray { origin, dir }
+}
+
+pub fn Ray.at(r: Ray, t: f32) -> Vec3 {
+    r.origin.add(r.dir.scale(t))
+}
+
+/// Closed axis-aligned 3D bounding box `[min, max]`.
+@derive(Copy, Eq)
+pub struct Aabb3D {
+    pub min: Vec3
+    pub max: Vec3
+}
+
+pub fn Aabb3D.new(min: Vec3, max: Vec3) -> Aabb3D {
+    Aabb3D { min: min.min(max), max: min.max(max) }
+}
+
+pub fn Aabb3D.from_center_extents(center: Vec3, half_extents: Vec3) -> Aabb3D {
+    let he = half_extents.abs()
+    Aabb3D { min: center.sub(he), max: center.add(he) }
+}
+
+pub fn Aabb3D.center(b: Aabb3D) -> Vec3 {
+    b.min.add(b.max).scale(0.5)
+}
+
+pub fn Aabb3D.half_extents(b: Aabb3D) -> Vec3 {
+    b.max.sub(b.min).scale(0.5)
+}
+
+pub fn Aabb3D.closest_point(b: Aabb3D, p: Vec3) -> Vec3 {
+    Vec3 {
+        x: std.f32.clamp(p.x, b.min.x, b.max.x),
+        y: std.f32.clamp(p.y, b.min.y, b.max.y),
+        z: std.f32.clamp(p.z, b.min.z, b.max.z),
+    }
+}
+
+pub fn Aabb3D.intersects_aabb(a: Aabb3D, b: Aabb3D) -> bool {
+    a.min.x <= b.max.x && a.max.x >= b.min.x
+        && a.min.y <= b.max.y && a.max.y >= b.min.y
+        && a.min.z <= b.max.z && a.max.z >= b.min.z
+}
+
+pub fn Aabb3D.intersects_sphere(b: Aabb3D, s: Sphere) -> bool {
+    let cp = b.closest_point(s.center)
+    let diff = s.center.sub(cp)
+    let r = if s.radius > 0.0 { s.radius } else { 0.0 }
+    diff.length_sq() <= r * r
+}
+
+priv fn slab_axis(origin: f32, dir: f32, lo: f32, hi: f32, tmin: f32, tmax: f32) -> Option<(f32, f32)> {
+    if std.f32.abs(dir) <= 1e-8 {
+        if origin < lo || origin > hi { return .None }
+        return .Some((tmin, tmax))
+    }
+    let inv = 1.0 / dir
+    let t1 = (lo - origin) * inv
+    let t2 = (hi - origin) * inv
+    let a = std.f32.min(t1, t2)
+    let b = std.f32.max(t1, t2)
+    let nmin = std.f32.max(tmin, a)
+    let nmax = std.f32.min(tmax, b)
+    if nmin > nmax { return .None }
+    .Some((nmin, nmax))
+}
+
+/// Slab test returning nearest non-negative hit distance `t >= 0.0`, if any.
+pub fn Aabb3D.ray_intersect(b: Aabb3D, r: Ray) -> Option<f32> {
+    let .Some((tx0, tx1)) = slab_axis(r.origin.x, r.dir.x, b.min.x, b.max.x, 0.0, std.f32.INFINITY) else { return .None }
+    let .Some((ty0, ty1)) = slab_axis(r.origin.y, r.dir.y, b.min.y, b.max.y, tx0, tx1) else { return .None }
+    let .Some((tz0, _)) = slab_axis(r.origin.z, r.dir.z, b.min.z, b.max.z, ty0, ty1) else { return .None }
+    .Some(tz0)
+}
+
+/// 3D bounding sphere.
+@derive(Copy, Eq)
+pub struct Sphere {
+    pub center: Vec3
+    pub radius: f32
+}
+
+pub fn Sphere.new(center: Vec3, radius: f32) -> Sphere {
+    Sphere { center, radius: if radius > 0.0 { radius } else { 0.0 } }
+}
+
+pub fn Sphere.intersects_sphere(a: Sphere, b: Sphere) -> bool {
+    let diff = a.center.sub(b.center)
+    let r_sum = a.radius + b.radius
+    diff.length_sq() <= r_sum * r_sum
+}
+
+pub fn Sphere.intersects_aabb(s: Sphere, b: Aabb3D) -> bool {
+    b.intersects_sphere(s)
+}
+
+/// Analytic ray-sphere intersection returning nearest non-negative hit distance `t >= 0.0`, if any.
+pub fn Sphere.ray_intersect(s: Sphere, r: Ray) -> Option<f32> {
+    let oc = r.origin.sub(s.center)
+    let a = r.dir.length_sq()
+    if !std.f32.is_finite(a) || a <= 1e-8 { return .None }
+    let half_b = oc.dot(r.dir)
+    let c = oc.length_sq() - s.radius * s.radius
+    let disc = half_b * half_b - a * c
+    if disc < 0.0 { return .None }
+    let root = std.f32.sqrt(disc)
+    let t0 = (-half_b - root) / a
+    if t0 >= 0.0 { return .Some(t0) }
+    let t1 = (-half_b + root) / a
+    if t1 >= 0.0 { .Some(t1) } else { .None }
+}

@@ -1,0 +1,71 @@
+namespace platform
+
+/// Resolves a canonical forward-slash `core.assets.AssetPath` against an OS asset root directory.
+/// Converts `/` separators to native `\` only when `use_windows_sep` is true.
+pub fn resolve_asset_path_for(root: str, key: str, use_windows_sep: bool) -> str fails { PlatformError } {
+    if root.is_empty() {
+        fail PlatformError.InvalidAssetRoot { raw: root.clone(), reason: "empty asset root" }
+    }
+    let ap = core.assets.AssetPath.parse(key) catch {
+        core.assets.AssetError.InvalidPath { raw, reason } => {
+            fail PlatformError.InvalidAssetPath { raw, reason }
+        }
+        core.assets.AssetError.Missing { path } => {
+            fail PlatformError.InvalidAssetPath { raw: path, reason: "missing" }
+        }
+        core.assets.AssetError.Malformed { path, detail } => {
+            fail PlatformError.InvalidAssetPath { raw: path, reason: detail }
+        }
+        core.assets.AssetError.IoError { path, detail } => {
+            fail PlatformError.InvalidAssetPath { raw: path, reason: detail }
+        }
+    }
+
+    let out = std.bytes.Bytes.new()
+    let rlen = root.len()
+    let trim_end = rlen
+    while trim_end > 0 {
+        let last = root.byte(trim_end - 1)
+        if last == 47u8 || last == 92u8 {
+            trim_end -= 1
+        } else {
+            break
+        }
+    }
+    if trim_end == 0 {
+        fail PlatformError.InvalidAssetRoot { raw: root.clone(), reason: "asset root contains only separators" }
+    }
+
+    let sep: u8 = if use_windows_sep { 92u8 } else { 47u8 }
+    for i in 0..trim_end {
+        let b = root.byte(i)
+        if b == 47u8 || b == 92u8 {
+            out.push_byte(sep)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(sep)
+
+    let klen = ap.raw.len()
+    for i in 0..klen {
+        let b = ap.raw.byte(i)
+        if b == 47u8 {
+            out.push_byte(sep)
+        } else {
+            out.push_byte(b)
+        }
+    }
+
+    out.into_str() catch {
+        std.Malformed { .. } => {
+            fail PlatformError.InvalidAssetPath { raw: ap.raw, reason: "invalid utf-8" }
+        }
+    }
+}
+
+/// Resolves a canonical asset key using the current host OS separator convention.
+pub fn resolve_asset_path(root: str, key: str) -> str fails { PlatformError } {
+    let is_win = std.os.target() is .Windows
+    resolve_asset_path_for(root, key, is_win)?
+}
