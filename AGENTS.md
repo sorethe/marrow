@@ -1,7 +1,7 @@
-# AGENTS.md — Blood Game Engine Workspace
+# AGENTS.md — marrow
 
-Custom cross-platform game engine written in **Blood `0.0.27`** (`.blood`).
-Primary target: native Windows 10/11 (x86-64). Portability goal: Linux touches only `platform` and backend glue inside `render`.
+Lightweight cross-platform game engine written in **Blood `0.0.27`** (`.blood`).
+Primary target: native Windows 10/11 (x86-64). Portability goal: adding Linux touches only `platform` and backend glue inside `render`.
 
 ## Architecture & Capability Boundaries
 
@@ -18,7 +18,18 @@ demo     (caps: [.Clock, .Env, .Fs, .Stdio]) -> core, math, ecs, physics, platfo
 ```
 
 - `core`, `math`, `ecs`, and `physics` must stay `caps: []` with zero OS calls, zero FFI, and zero hardcoded backslashes or drive letters.
-- Reference clone `../blood-ref` (`anomalyco/blood` @ `v0.0.27`) is expected as a sibling folder outside this repo.
+- Optional upstream reference clone `../blood-ref` (`anomalyco/blood` @ `v0.0.27`) sits as a sibling directory outside this repository.
+
+## Current Status & Next Step
+
+- **Completed:**
+  - **Milestone 0:** Workspace scaffold, `docs/CONVENTIONS.md`, 7 packages with strict DAG and `caps: []` on `core`/`math`/`ecs`/`physics`.
+  - **Milestone 1:** Standalone `core` (fixed timestep, virtual `/` `AssetPath` + generational `AssetStore` over `std.sys.Fs`, `InputFrame`/`InputTape`, SplitMix64 `Rng`, canonical FNV-1a `StateHash`, `AudioSink` + `NullAudio`), `math` (`Vec2/3/4`, `Quat`, column-major `Mat4`, `Transform3D` + `to_2d_layer`, `Ray`, `Aabb3D`, `Sphere`, `Projection`, `Camera`), and `ecs` (generational `EntityId`, contiguous dense `Pool<T>`, deterministic `alive_sorted()` iteration, fixed-order systems, two-run deterministic `StateHash` replay test).
+  - **Phase 2A (inspection):** Documented in [docs/RENDER_NOTES.md](docs/RENDER_NOTES.md). `pkg/ui` + `pkg/gpu` on Windows D3D12 are **2D-only** (`DepthEnable = FALSE`, no 3D vertex/index/shader API).
+  - **Core headless/native slice of Milestone 2B:** `platform` (`WindowConfig`, `WindowEvent`, `resolve_asset_path_for`, `platform.win` clock & `WinEventPump`), `render` (`api`, `primitives`, `queue` with `z_layer` sorting, `NullRenderer`, `RecordingRenderer`), and `demo/main.blood` native `.exe` smoke build.
+- **Last verified gates:** `blood check` (`0`), `blood test` (`0`, `35/35` passed including `std.Tape`, `MemFs`, `Clock.Fixed`/`Clock.Test`, and two-run `StateHash`), `blood lint` (`0` findings), `blood build demo.main -o engine-demo.exe` (`0`), smoke run (`0`).
+- **Next step (Milestone 2B live backend):** Choose and implement the live Windows 3D + ortho 2D backend behind `render.Renderer` per [docs/RENDER_NOTES.md](docs/RENDER_NOTES.md) — option **(a)** minimal Win32/D3D12 backend in `render/win/` *(recommended)*, **(b)** `pkg/ui` + pure-Blood software 3D rasterizer, or **(c)** `wgpu-native` DLL.
+- **Milestone 3 audio note:** `pkg/audio` is pure DSP/WAV only (`caps: []`, zero FFI); live speaker output on Windows requires a thin WinMM/WASAPI adapter in `platform` (with `core.audio.NullAudio` fallback).
 
 ## Verified Commands
 
